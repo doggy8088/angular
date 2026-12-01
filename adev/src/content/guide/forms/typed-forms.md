@@ -90,7 +90,7 @@ const email = new FormControl<string | null>(null);
 email.setValue('angularrox@gmail.com');
 ```
 
-## `FormArray`：動態、同質的集合 {#formarray-dynamic-homogenous-collections}
+## `FormArray`：動態、同質的集合 {#formarray-dynamic-homogeneous-collections}
 
 `FormArray` 包含一份開放式的控制項清單。型別參數對應到每個內部控制項的型別：
 
