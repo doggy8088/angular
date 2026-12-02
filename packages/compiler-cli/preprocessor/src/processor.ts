@@ -70,6 +70,7 @@ import {
   refName,
   refToExpression,
   refToTypeExpression,
+  rootBindingName,
   stripIife,
   type MinimalDirectiveMeta,
 } from './compiler-utils.js';
@@ -362,11 +363,11 @@ export async function processFile(
   const {classes, imports: importDeclarations} = result;
 
   // Inside `@angular/core` itself, generated imports of `@angular/core` go to `r3_symbols.ts`.
-  const printer = new ExpressionPrinter(
-    filePath,
-    result.r3SymbolsSpecifier ?? null,
-    new Set(result.namespaceAliasConflicts),
-  );
+  const printer = new ExpressionPrinter(filePath, {
+    r3SymbolsSpecifier: result.r3SymbolsSpecifier,
+    namespaceAliasConflicts: new Set(result.namespaceAliasConflicts),
+    format: result.format,
+  });
   // Compiled text goes through `out` rather than `s` directly, so its source mappings survive.
   const out = new OutputSourceMapBuilder(s, printer, filePath, content);
   const generateSourceMap = (options?: OutputSourceMapOptions) => out.generateMap(options);
@@ -586,7 +587,7 @@ function compileClasses(file: FileCompilation): string | null | undefined {
           for (const param of constructorParams) {
             const hasNgDecorators = param.decorators.some((d) => d.isAngular);
             if ((param.hasType || hasNgDecorators) && !param.isTypeOnly && param.typeName != null) {
-              eagerlyBoundNames.add(param.typeName.split('.')[0]);
+              eagerlyBoundNames.add(rootBindingName(param.typeName));
             }
           }
           const ctorExpr = buildJitCtorParametersExpr(constructorParams, s);
@@ -628,7 +629,7 @@ function compileClasses(file: FileCompilation): string | null | undefined {
     if (usesCtorDepsInFactory && Array.isArray(deps)) {
       for (const dep of deps) {
         if (dep.token instanceof o.ReadVarExpr) {
-          eagerlyBoundNames.add(dep.token.name.split('.')[0]);
+          eagerlyBoundNames.add(rootBindingName(dep.token.name));
         }
       }
     }
@@ -708,6 +709,11 @@ function compileClasses(file: FileCompilation): string | null | undefined {
         preserveWhitespaces,
       } = component;
       const hostMetadata = component.hostMetadata ?? [];
+      for (const hd of hostDirectives ?? []) {
+        if (hd.directive.localAlias !== undefined) {
+          eagerlyBoundNames.add(rootBindingName(hd.directive.localAlias));
+        }
+      }
 
       // Non-string `template` values report NG1010 in `ClassData::validate_template_declaration`
       // and fall back to an empty template (matching ngtsc's `createEmptyTemplate`).
@@ -1180,7 +1186,7 @@ function compileClasses(file: FileCompilation): string | null | undefined {
         for (const ref of component.imports ?? []) {
           if (ref.localAlias !== undefined) {
             importedHere.add(ref.localAlias);
-            eagerDependencyNames.add(ref.localAlias);
+            eagerDependencyNames.add(rootBindingName(ref.localAlias));
           }
         }
         for (const ref of component.deferredImports ?? []) {
@@ -1195,14 +1201,14 @@ function compileClasses(file: FileCompilation): string | null | undefined {
           const local = decl.ref.localAlias;
           if (local === undefined) continue;
           if (filteredDeclarations.includes(decl)) {
-            eagerlyBoundNames.add(local);
+            eagerlyBoundNames.add(rootBindingName(local));
             // An explicitly deferred declaration only ends up here because the compiler fell
             // back to an eager dependency (used outside any `@defer` block, or in one whose
             // allow-list excludes it). The source still references it solely from
             // `deferredImports`, which ngtsc's tracker excuses, so this is not an eager
             // reference for NG8014 purposes.
             if (!decl.isExplicitlyDeferred) {
-              eagerlyReferencedNames.add(local);
+              eagerlyReferencedNames.add(rootBindingName(local));
             }
             continue;
           }
@@ -1221,7 +1227,7 @@ function compileClasses(file: FileCompilation): string | null | undefined {
         for (const ref of component?.imports ?? []) {
           const local = ref.localAlias;
           if (local === undefined || deferredHere.has(local)) continue;
-          eagerDependencyNames.add(local);
+          eagerDependencyNames.add(rootBindingName(local));
         }
       }
       for (const local of deferredHere) {
@@ -1257,7 +1263,7 @@ function compileClasses(file: FileCompilation): string | null | undefined {
         canDeferDeps && isRefDeferrable(ref) ? deferredImportOf(ref, importsByBinding) : null;
       const markNotDeferrable = (local: string | undefined) => {
         if (!canDeferDeps || local === undefined) return;
-        eagerlyBoundNames.add(local);
+        eagerlyBoundNames.add(rootBindingName(local));
         deferredOnlyNames.delete(local);
       };
 
@@ -1617,6 +1623,11 @@ function compileClasses(file: FileCompilation): string | null | undefined {
       factoryGenerated = true;
       const {selector, standalone, hostDirectives} = directive;
       const hostMetadata = directive.hostMetadata ?? [];
+      for (const hd of hostDirectives ?? []) {
+        if (hd.directive.localAlias !== undefined) {
+          eagerlyBoundNames.add(rootBindingName(hd.directive.localAlias));
+        }
+      }
 
       // Build R3DirectiveMetadata for directive
       // Use a valid source span when there are host bindings (required by Angular's binding parser)
@@ -1837,7 +1848,7 @@ function compileClasses(file: FileCompilation): string | null | undefined {
       compiledClass.classMetadataStmt = classMetadataStmt;
       for (const param of constructorParams ?? []) {
         if (!param.isTypeOnly && param.typeName != null) {
-          const rootName = param.typeName.split('.')[0];
+          const rootName = rootBindingName(param.typeName);
           if (!perComponentDeferredDeps.some((d) => d.symbolName === rootName)) {
             eagerlyBoundNames.add(rootName);
           }
@@ -1889,6 +1900,7 @@ function compileClasses(file: FileCompilation): string | null | undefined {
                 hmrFilePath,
                 filePath,
                 idKind: result.idKind,
+                format: result.format,
                 classMeta,
                 topLevelValueBindings: result.topLevelValueBindings ?? [],
                 decorators: decoratorsToEmit,
@@ -1959,7 +1971,9 @@ function serializeOutput(file: FileCompilation): void {
   // type-checked output also reports TS2450). Skipping aliases of local declarations would fix both.
   // https://github.com/angular/angular/blob/73911c8/packages/compiler-cli/src/ngtsc/translator/src/import_manager/import_typescript_transform.ts#L114-L148
   const hoistedImports: string[] = [];
-  if (!isDeclarationFilePath(filePath) && compiledClasses.length > 0) {
+  const isDts =
+    result.format !== undefined ? result.format === 'dts' : isDeclarationFilePath(filePath);
+  if (!isDts && compiledClasses.length > 0) {
     const lateImports = [
       ...importDeclarations.filter((decl) => !removedDecls.has(decl)),
       ...(result.importEqualsDeclarations ?? []),
@@ -2822,6 +2836,7 @@ interface HmrUpdateModuleOptions {
   hmrFilePath: string;
   filePath: string;
   idKind?: nga.IdKind;
+  format?: nga.ModuleFormat;
   classMeta: nga.ClassMetadata;
   topLevelValueBindings: readonly string[];
   decorators: DecoratorMetadata[];
@@ -2893,6 +2908,7 @@ function compileHmrUpdateModule(options: HmrUpdateModuleOptions): string | null 
     pool.statements,
     hmrMeta,
     filePath,
+    options.format,
   );
 }
 

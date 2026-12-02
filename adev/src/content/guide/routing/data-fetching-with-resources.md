@@ -129,9 +129,39 @@ TIP: 請讀取特定屬性，例如 `ctx.params()['id']`，而不是回傳整個
 
 ## 平行執行
 
-資料解析器會從父路由到子路由依序執行。若父路由解析器花費 200ms、子路由解析器花費 300ms，導覽會被阻擋 500ms。
+資料解析器會從父路由到子路由依序執行。若父路由解析器花費 200ms、子路由解析器花費 300ms，且孫路由解析器花費 200ms，導覽會被阻擋 700ms。
 
 在相符的路由階層中，路由資源會同時執行，因此同樣的導覽在 300ms 內完成，也就是最慢的資源所花的時間。依賴祖先路由資料的資源也會立即設定，不需等待；請參閱[從祖先資源鏈接出新資源](#chaining-a-resource-off-an-ancestor-resource)。
+
+```mermaid
+---
+displayMode: compact
+config:
+  gantt:
+    useWidth: 860
+    leftPadding: 195
+    rightPadding: 40
+    barHeight: 34
+    barGap: 4
+    fontSize: 14
+    sectionFontSize: 14
+---
+gantt
+  dateFormat x
+  axisFormat %Lms
+  tickInterval 100millisecond
+  todayMarker off
+  section Data resolvers (700ms)
+    Parent (200ms)     : 0, 200
+    Child (300ms)      : active, 200, 500
+    Grandchild (200ms) : done, 500, 700
+    Route activates    : milestone, 699, 699
+  section Route resources (300ms)
+    Parent (200ms)     : 0, 200
+    Child (300ms)      : active, 0, 300
+    Grandchild (200ms) : done, 0, 200
+    Route activates    : milestone, 300, 300
+```
 
 ## 資源繼承 {#resource-inheritance}
 
