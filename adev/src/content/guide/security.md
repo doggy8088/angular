@@ -430,7 +430,7 @@ NOTE: 大多數雲端供應商與 CDN 供應商，會在請求到達應用程式
 
 ### 設定允許的主機
 
-若要允許特定的主機名稱，你需要把它們加入允許清單。這對確保應用程式在部署時正確且安全地運作至關重要。這些模式支援萬用字元，讓主機名稱比對更有彈性。
+若要允許特定的主機名稱，你需要把它們加入允許清單。這對確保應用程式在部署時正確且安全地運作至關重要。這些模式支援萬用字元與選用的連接埠，讓主機比對更有彈性。
 
 你可以在 `angular.json` 中設定 `allowedHosts` 選項：
 
@@ -476,6 +476,16 @@ const nodeAppEngine = new AngularNodeAppEngine({
 ```bash {hideDollar}
 export NG_ALLOWED_HOSTS="example.com,*.trusted-example.com"
 ```
+
+#### 限制連接埠
+
+在 `allowedHosts` 項目中省略連接埠時，該主機任何連接埠的請求都會被允許。若要將請求限制在特定連接埠，請在項目後加上 `:port`：
+
+- `example.com:443`：僅允許 `example.com` 使用連接埠 `443`（包含預設的 `https://example.com` 請求）。
+- `*.example.com:8443`：僅允許 `example.com` 的任何子網域使用連接埠 `8443`。
+- `[::1]:4200`：僅允許 IPv6 loopback 位址使用連接埠 `4200`。
+- `localhost:*`：允許 `localhost` 使用任何連接埠。
+- `*:8443`：允許任何主機使用連接埠 `8443`。
 
 IMPORTANT: 你可以在 `allowedHosts` 中使用 `*` 作為值，允許所有主機名稱，但一般不建議這麼做，因為這會帶來安全性風險。接受任何主機標頭，可能使你的應用程式暴露於主機標頭注入與 [伺服器端請求偽造 (SSRF)](https://developer.mozilla.org/en-US/docs/Web/Security/Attacks/SSRF) 攻擊。只有在另一層（例如負載平衡器或反向 proxy）已對 `Host` 與 `X-Forwarded-Host` 標頭進行驗證時，才應使用這項設定。為了更好的安全性，我們建議盡可能使用明確的允許主機清單。更多細節請參閱 [GHSA-x288-3778-4hhx](https://github.com/angular/angular-cli/security/advisories/GHSA-x288-3778-4hhx)。
 

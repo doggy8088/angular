@@ -568,10 +568,10 @@ HELPFUL: 使用隱藏的來源對應時，來源對應不會在套件組中被�
 
 `security` 選項是一個物件，可啟用個別的安全性功能。
 
-| 選項           | 詳細說明                                                                                                                                                                                                                   |
+| 選項             | 詳細說明                                                                                                                                                                                                                      |
 | :------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `autoCsp`      | 設為 `true` 時產生以雜湊為基礎的內容安全政策，或設為 `{"unsafeEval": true}` 以同時允許 `eval`。請參閱[使用 `autoCsp` 對行內指令碼進行雜湊](best-practices/security#hash-inline-scripts-with-autocsp)。                       |
-| `allowedHosts` | 允許存取伺服器端應用程式的主機名稱。請參閱[防止伺服器端請求偽造 (SSRF)](best-practices/security#preventing-server-side-request-forgery-ssrf)。                                                                               |
+| `autoCsp`      | 設為 `true` 時產生以雜湊為基礎的內容安全政策，或設為 `{"unsafeEval": true}` 以同時允許 `eval`。請參閱[使用 `autoCsp` 對行內指令碼進行雜湊](best-practices/security#hash-inline-scripts-with-autocsp)。                                                                |
+| `allowedHosts` | 允許存取伺服器端應用程式的主機名稱（以及選用的連接埠，例如 `example.com:443` 或 `*.example.com:8443`）。省略連接埠時，該主機的任何連接埠都會被允許。請參閱[防止伺服器端請求偽造 (SSRF)](best-practices/security#preventing-server-side-request-forgery-ssrf)。                                |
 
 ### 輸出路徑設定 {#output-path-configuration}
 

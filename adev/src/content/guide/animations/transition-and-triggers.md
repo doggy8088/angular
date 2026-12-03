@@ -87,8 +87,8 @@ IMPORTANT: `@angular/animations` 套件現已棄用。Angular 團隊建議所有
 
 ```ts {hideCopy}
 
-transition ( ':enter', [ … ] ); // alias for void => _
-transition ( ':leave', [ … ] ); // alias for _ => void
+transition ( ':enter', [ … ] ); // alias for void => *
+transition ( ':leave', [ … ] ); // alias for * => void
 
 ```
 
