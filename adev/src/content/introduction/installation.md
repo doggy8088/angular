@@ -67,6 +67,37 @@
 ng new <project-name>
 ```
 
+如果你不想全域安裝 Angular CLI，可以跳過上一步，改用你的套件管理員建立專案。這會替你執行 `ng new`，並支援它所有的選項：
+
+<docs-code-multifile>
+  <docs-code
+    header="npm"
+    language="shell"
+    >
+    npm init @angular@latest <project-name>
+    </docs-code>
+  <docs-code
+    header="pnpm"
+    language="shell"
+    >
+    pnpm create @angular <project-name>
+    </docs-code>
+  <docs-code
+    header="yarn"
+    language="shell"
+    >
+    yarn create @angular <project-name>
+    </docs-code>
+  <docs-code
+    header="bun"
+    language="shell"
+    >
+    bun create @angular <project-name>
+    </docs-code>
+</docs-code-multifile>
+
+Angular CLI 會以專案本機相依套件的形式安裝，因此你仍然可以透過套件管理員在專案目錄中執行它的指令，例如 `npx ng generate component`。
+
 畫面會呈現一些專案的設定選項讓你選擇。使用方向鍵與 Enter 鍵來瀏覽並選取你想要的選項。
 
 如果你沒有特別偏好，只要按下 Enter 鍵採用預設選項，即可繼續進行設定。

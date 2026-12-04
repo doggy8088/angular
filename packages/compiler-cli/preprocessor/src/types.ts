@@ -368,6 +368,8 @@ export interface ComponentMetadata {
   encapsulation?: number;
   /** `changeDetection` expression as written in the decorator, matching ngtsc's local compilation behavior. `None` when absent. */
   changeDetection?: string;
+  /** Resolved numeric `ChangeDetectionStrategy` value (`0` for `OnPush`, `1` for `Default`/`Eager`) in semantic mode. */
+  changeDetectionValue?: number;
   changeDetectionSpan?: SpanMetadata;
   preserveWhitespaces?: boolean;
   animationsSpan?: SpanMetadata;
@@ -467,6 +469,7 @@ export interface DeclarationMetadata {
   isForwardRef: boolean;
   isStructural: boolean;
   cycleProne?: boolean;
+  cyclePath?: Array<string>;
   isExported: boolean;
   hasNonExportedBounds: boolean;
   isExplicitlyDeferred: boolean;
@@ -952,8 +955,13 @@ export interface ResolvedHostDirectiveMetadata {
  * like the decorator's `templateUrl`/`styleUrls`.
  */
 export interface ResolvedResource {
-  /** The canonical path the URL resolved to, as `UrlMetadata.resolvedPath` reports it. */
+  /**
+   * The canonical path or virtual resource ID the URL resolved to, as `UrlMetadata.resolvedPath`
+   * reports it.
+   */
   resolvedPath: string;
+  /** Kind of `resolvedPath` (`'path'` or `'virtual'`). */
+  idKind?: IdKind;
   /** The file's text; absent when the resolved path could not be read (`NG2008`). */
   content?: string;
 }
@@ -1051,5 +1059,6 @@ export interface TypeRefMetadata {
 export interface UrlMetadata {
   url: string;
   resolvedPath: string;
+  idKind?: IdKind;
   stringLiteralSpan?: SpanMetadata;
 }

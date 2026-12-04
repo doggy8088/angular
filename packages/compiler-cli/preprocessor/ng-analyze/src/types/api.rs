@@ -309,6 +309,8 @@ pub struct DeclarationMetadata {
     pub is_forward_ref: bool,
     pub is_structural: bool,
     pub cycle_prone: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cycle_path: Option<Vec<String>>,
     pub is_exported: bool,
     pub has_non_exported_bounds: bool,
     pub is_explicitly_deferred: bool,
@@ -399,6 +401,7 @@ impl DeclarationMetadata {
             is_forward_ref: d.is_forward_ref,
             is_structural: d.is_structural,
             cycle_prone: d.cycle_prone,
+            cycle_path: d.cycle_path.clone(),
             is_exported: d.is_exported,
             has_non_exported_bounds: d.has_non_exported_bounds,
             is_explicitly_deferred: d.is_explicitly_deferred,
@@ -444,8 +447,12 @@ pub struct TemplateUsage {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedResource {
-    /// The canonical path the URL resolved to, as `UrlMetadata::resolved_path` reports it.
+    /// The canonical path or virtual resource ID the URL resolved to, as
+    /// `UrlMetadata::resolved_path` reports it.
     pub resolved_path: String,
+    /// Kind of `resolved_path` (`"path"` or `"virtual"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_kind: Option<crate::host::IdKind>,
     /// The file's text; absent when the resolved path could not be read (`NG2008`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,

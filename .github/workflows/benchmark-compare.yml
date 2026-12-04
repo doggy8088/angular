@@ -40,7 +40,7 @@ jobs:
       # because it does not support checking out from a fork (as it lacks a `repository` input).
       # Thus, we checkout and setup Node/pnpm manually.
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.nvmrc'
 
@@ -50,9 +50,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: Setup Bazel
-        uses: angular/dev-infra/github-actions/bazel/setup@58d8c8503c6172d011f47060d2c8902bc7b15b6c # main
+        uses: angular/dev-infra/github-actions/bazel/setup@923659393f9a36c7ff5d37a2a1fdb805e4fa7bb0 # main
 
-      - uses: angular/dev-infra/github-actions/bazel/configure-remote@58d8c8503c6172d011f47060d2c8902bc7b15b6c # main
+      - uses: angular/dev-infra/github-actions/bazel/configure-remote@923659393f9a36c7ff5d37a2a1fdb805e4fa7bb0 # main
         with:
           bazelrc: ./.bazelrc.user
 
