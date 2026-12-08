@@ -106,7 +106,7 @@ HELPFUL: 不保證長字串會完整顯示；它可能被截斷以符合顯示�
 
 ```json {header: "schema.json"}
 {
-  "$schema": "https://json-schema.org/schema",
+  "$schema": "http://json-schema.org/schema",
   "type": "object",
   "properties": {
     "source": {
@@ -118,6 +118,8 @@ HELPFUL: 不保證長字串會完整顯示；它可能被截斷以符合顯示�
   }
 }
 ```
+
+HELPFUL: `$schema` 的值是識別碼，不是連結，而且 Angular CLI 只認得 `http` 寫法。使用 `https` 會讓建置器在載入 schema 時因錯誤而失敗。
 
 HELPFUL: 這是最小範例，但用 schema 做驗證可以非常強大。
 更多資訊請參閱 [JSON schemas 網站](https://json-schema.org)。
