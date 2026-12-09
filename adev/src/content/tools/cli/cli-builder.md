@@ -35,7 +35,7 @@ Angular 提供了一些建置器，供 CLI 用於 `ng build` 與 `ng test` 等�
 ### 建置器專案結構
 
 建置器位於一個「專案」資料夾中，其結構與 Angular 工作區相似：最上層放全域設定檔，原始碼資料夾中則放更具體的設定與定義行為的程式碼檔案。
-例如，你的 `myBuilder` 資料夾可能包含下列檔案。
+例如，你的 `my-builder` 資料夾可能包含下列檔案。
 
 | 檔案                     | 用途                                                                                                      |
 | :----------------------- | :-------------------------------------------------------------------------------------------------------- |
@@ -227,6 +227,47 @@ project:target[:configuration]
 若你的建置器呼叫另一個建置器，它可能需要讀取傳入的目標字串。
 使用 `@angular-devkit/architect` 的 `targetFromTargetString()` 工具函式，將這個字串解析成物件。
 
+## 建置建置器 {#building-the-builder}
+
+`builders.json` 中的 `implementation` 指向 `./dist/my-builder.js`，所以 TypeScript 原始碼必須先編譯成 JavaScript，建置器才能執行。
+將 `typescript` 與 `@types/node` 安裝為建置器的開發依賴。
+
+```shell
+
+npm install --save-dev typescript @types/node
+
+```
+
+接著新增一個 `tsconfig.json`，將輸出寫入 `dist`，並排除測試檔案。
+
+```json {header: "tsconfig.json"}
+{
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "commonjs",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "outDir": "dist",
+    "rootDir": "src",
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts"],
+  "exclude": ["src/**/*.spec.ts"]
+}
+```
+
+接著在建置器資料夾中編譯建置器。
+
+```shell
+
+npx tsc
+
+```
+
+每次變更後都要重新編譯建置器。
+若 `dist/my-builder.js` 不存在，`ng run` 會以 `Cannot find module` 錯誤失敗。
+
 ## 排程與執行
 
 Architect 以非同步方式執行建置器。
@@ -260,6 +301,8 @@ npm install @example/copy-file
 
 ```
 
+若想在不發佈的情況下試用建置器，請參閱[使用未發佈的建置器](#using-an-unpublished-builder)。
+
 若你用 `ng new builder-test` 建立新專案，產生的 `angular.json` 檔案大致如下，只有預設的建置器設定。
 
 ```json {header: "angular.json"}
@@ -288,13 +331,13 @@ npm install @example/copy-file
 }
 ```
 
-### 新增目標
+### 新增目標 {#adding-a-target}
 
 新增一個會執行我們建置器來複製檔案的目標。
 這個目標告訴建置器複製 `package.json` 檔案。
 
 - 我們會在專案的 `architect` 物件中新增一段目標區段
-- 名為 `copy-package` 的目標使用我們的建置器，你已將它發佈為 `@example/copy-file`。
+- 名為 `copy-package` 的目標使用我們的建置器 `@example/copy-file:copy`。若建置器尚未發佈到 npm，請參閱[使用未發佈的建置器](#using-an-unpublished-builder)。
 - options 物件為你定義的兩個輸入提供預設值。
   - `source`：你要複製的既有檔案。
   - `destination`：你要複製到的路徑。
@@ -341,6 +384,48 @@ ng run builder-test:copy-package --destination=package-other.json
 
 這會改將檔案複製為 `package-other.json`，而不是 `package-copy.json`。
 因為你沒有覆寫 _source_ 選項，它仍然會從預設的 `package.json` 檔案複製。
+
+### 使用未發佈的建置器 {#using-an-unpublished-builder}
+
+你不必發佈建置器就能試用它。
+[編譯建置器](#building-the-builder)後，你可以用下列任一方式從本機資料夾使用它。
+
+#### 參照建置器資料夾
+
+使用從工作區根目錄到包含建置器 `package.json` 的資料夾的相對路徑（以 `./` 或 `../` 開頭），取代套件名稱。
+若建置器位於 `my-builder` 資料夾，目標如下所示。
+
+```json {header: "angular.json"}
+{
+  "projects": {
+    "builder-test": {
+      "architect": {
+        "copy-package": {
+          "builder": "./my-builder:copy",
+          "options": {
+            "source": "package.json",
+            "destination": "package-copy.json"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+#### 從資料夾安裝建置器
+
+用 `npm` 安裝它，並以套件名稱參照它，就像它已發佈一樣。
+
+```shell
+
+npm install --save-dev ./my-builder
+
+```
+
+目標接著使用 `"builder": "@example/copy-file:copy"`，如[新增目標](#adding-a-target)所示。
+
+兩種情況下，都用 `ng run builder-test:copy-package` 執行建置器。
 
 ## 測試建置器
 
