@@ -164,9 +164,9 @@ createAccountForm = form<CreateAccountFormModel>(
 用這個表示方式，我們需要的所有子欄位都存在，也能在範本中用 `[formField]` 指令綁定它們。
 
 ```html
-First: <input [formField]="createAccountForm.name.first" /> Last:
-<input [formField]="createAccountForm.name.last" /> Username:
-<input [formField]="createAccountForm.username" />
+First: <input [formField]="createAccountForm.name.first" />
+Last: <input [formField]="createAccountForm.name.last" />
+Username: <input [formField]="createAccountForm.username" />
 ```
 
 #### 條件式隱藏或不可用的欄位
@@ -178,14 +178,22 @@ Name: <input type="text" />
 
 <section>
   <h2>Payment Info</h2>
-  <input type="radio" /> Credit Card @if (/* credit card selected */) {
-  <section>
-    Card Number <input type="text" /> Security Code <input type="text" /> Expiration
-    <input type="text" />
-  </section>
+  <input type="radio" /> Credit Card
+  @if (/* credit card selected */) {
+    <section>
+      Card Number
+      <input type="text" /> Security Code
+      <input type="text" /> Expiration
+      <input type="text" />
+    </section>
   }
-  <input type="radio" /> Bank Account @if (/* bank account selected */) {
-  <section>Account Number <input type="text" /> Routing Number <input type="text" /></section>
+  <input type="radio" /> Bank Account
+  @if (/* bank account selected */) {
+    <section>
+      Account Number
+      <input type="text" /> Routing Number
+      <input type="text" />
+    </section>
   }
 </section>
 ```

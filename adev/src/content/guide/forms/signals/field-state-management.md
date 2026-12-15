@@ -65,7 +65,7 @@ console.log(emailValue); // Current email string
 | **[互動](#interaction-state)**          | `touched()`  | 使用者已聚焦並離開該欄位（若為可互動欄位）                                |
 |                                         | `dirty()`    | 使用者已修改該欄位（若為可互動欄位），即使值與初始狀態相同                |
 | **[可用性](#availability-state)**       | `disabled()` | 欄位已停用，不影響父表單狀態                                              |
-|                                         | `hidden()`   | 表示欄位應被隱藏；在範本中用 `@if` 控制可見性                             |
+|                                         | `hidden()`   | 表示欄位應被隱藏，且不影響父表單狀態；在範本中用 `@if` 控制可見性                             |
 |                                         | `readonly()` | 欄位為唯讀，不影響父表單狀態                                              |
 
 這些訊號讓你能建立會回應使用者行為的反應式表單使用體驗。以下各節將詳細探討每個類別。
@@ -569,7 +569,7 @@ export class Signup {
   signupModel = signal({email: '', password: ''});
 
   signupForm = form(this.signupModel, (schemaPath) => {
-    email(schemaPath.email);
+    email(schemaPath.email, {message: 'Enter a valid email'});
   });
 }
 ```

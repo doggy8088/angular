@@ -20,6 +20,8 @@ import {
 } from '../../common/notifications';
 import {
   GetComponentsWithTemplateFile,
+  GetRenameInfoRequest,
+  GetRenameInfoResponse,
   GetTcbRequest,
   GetTemplateLocationForComponent,
   IsInAngularProject,
@@ -29,6 +31,7 @@ import {NodeModule, resolve, Version} from '../../common/resolver';
 import {OpenJsDocLinkCommandId} from '../../common/initialize';
 import {AngularProjectCache} from './angular_project_cache';
 import {isInsideStringLiteral, isNotTypescriptOrSupportedDecoratorField} from './embedded_support';
+import {buildServerOptions} from './server_options';
 
 interface GetTcbResponse {
   uri: vscode.Uri;
@@ -135,7 +138,8 @@ export class AngularLanguageClient implements vscode.Disposable {
           // fallback. We specifically do not provide renames outside of string literals
           // because we cannot ensure our extension is prioritized for renames in TS files (see
           // https://github.com/microsoft/vscode/issues/115354) we disable renaming completely so we
-          // can provide consistent expectations.
+          // can provide consistent expectations. The `angular.renameSymbol` command does not have
+          // this restriction, because it sends the rename requests to the server directly.
           if (
             isInsideStringLiteral(document, position) &&
             (await this.isInAngularProject(document))
@@ -379,32 +383,17 @@ export class AngularLanguageClient implements vscode.Disposable {
 
     // If the extension is launched in debug mode then the debug server options are used
     // Otherwise the run options are used
-    const serverOptions: lsp.ServerOptions = {
-      run: {
-        module: this.context.asAbsolutePath('server'),
+    const forceDebug = process.env['NG_DEBUG'] === 'true';
+    const serverOptions = buildServerOptions(
+      {
+        module: prodBundle,
         transport: lsp.TransportKind.ipc,
         args,
       },
-      debug: {
-        // VS Code Insider launches extensions in debug mode by default but users
-        // install prod bundle so we have to check whether dev bundle exists.
-        module: fs.existsSync(devBundle) ? devBundle : prodBundle,
-        transport: lsp.TransportKind.ipc,
-        options: {
-          // Argv options for Node.js
-          execArgv: [
-            // do not lazily evaluate the code so all breakpoints are respected
-            '--nolazy',
-            // If debugging port is changed, update .vscode/launch.json as well
-            '--inspect-brk=6009',
-          ],
-          env: {
-            NG_DEBUG: true,
-          },
-        },
-        args,
-      },
-    };
+      // Use the dev bundle when it exists, falling back to the prod bundle.
+      fs.existsSync(devBundle) ? devBundle : prodBundle,
+      this.context.extensionMode === vscode.ExtensionMode.Development || forceDebug,
+    );
 
     if (!extensionVersionCompatibleWithAllProjects(serverOptions.run.module)) {
       vscode.window.showWarningMessage(
@@ -414,7 +403,6 @@ export class AngularLanguageClient implements vscode.Disposable {
     }
 
     // Create the language client and start the client.
-    const forceDebug = process.env['NG_DEBUG'] === 'true';
     this.client = new lsp.LanguageClient(
       // This is the ID for Angular-specific configurations, like "angular.log".
       // See contributes.configuration in package.json.
@@ -627,6 +615,57 @@ export class AngularLanguageClient implements vscode.Disposable {
       p2cConverter.asUri(response.uri),
       p2cConverter.asRange(response.range),
     );
+  }
+
+  /**
+   * Requests the range and the current name of the symbol to rename at the given position, or the
+   * reason why the symbol cannot be renamed.
+   *
+   * This uses a custom request rather than the rename provider, so it is not subject to the
+   * restrictions of the `prepareRename` middleware, does not compete with the rename provider of
+   * the built-in TypeScript extension, and can explain why a rename is not possible.
+   */
+  async getRenameInfo(
+    document: vscode.TextDocument,
+    position: vscode.Position,
+  ): Promise<GetRenameInfoResponse> {
+    if (this.client === null) {
+      return {
+        canRename: false,
+        localizedErrorMessage: 'The Angular Language Service is not running.',
+      };
+    }
+    const c2pConverter = this.client.code2ProtocolConverter;
+    return this.client.sendRequest(GetRenameInfoRequest, {
+      textDocument: c2pConverter.asTextDocumentIdentifier(document),
+      position: c2pConverter.asPosition(position),
+    });
+  }
+
+  /**
+   * Requests the edits needed to rename the symbol at the given position to `newName`, across
+   * TypeScript files and templates. Like `getRenameInfo`, this bypasses the rename provider.
+   *
+   * @returns `null` if the symbol at the position cannot be renamed.
+   */
+  async getRenameEdits(
+    document: vscode.TextDocument,
+    position: vscode.Position,
+    newName: string,
+  ): Promise<vscode.WorkspaceEdit | null> {
+    if (this.client === null) {
+      return null;
+    }
+    const c2pConverter = this.client.code2ProtocolConverter;
+    const response = await this.client.sendRequest(lsp.RenameRequest.type, {
+      textDocument: c2pConverter.asTextDocumentIdentifier(document),
+      position: c2pConverter.asPosition(position),
+      newName,
+    });
+    if (response === null) {
+      return null;
+    }
+    return this.client.protocol2CodeConverter.asWorkspaceEdit(response);
   }
 
   private disposeSessionDisposables(): void {

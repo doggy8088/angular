@@ -66,7 +66,7 @@ const userModel = signal<UserFormModel>({
 });
 ```
 
-IMPORTANT: 類別實例、`Map` 與 `Set` 在結構層中不受支援，即使 TypeScript 會接受它們。Signal Forms 不會在執行時期驗證模型形狀，因此框架會接受這些值而不擲出錯誤，接著依形狀不同，以不同方式產生不正確的行為：
+IMPORTANT: 類別實例、`Map` 與 `Set` 在結構層中不受支援，即使 TypeScript 會接受它們。Signal Forms 不會在執行時期驗證模型形狀，因此框架會接受這些值而不擲出錯誤，接著依形狀不同，以不同方式產生不正確的行為。簡要說明請見下方項目清單。
 
 - **類別實例**在第一次寫入時就會失去原型，因為 Signal Forms 在更新時會對父物件做淺拷貝。之後，方法、getter 與 `instanceof` 檢查都不復存在。
 - **陣列中不可擴充或已凍結的物件**在 Signal Forms 指派追蹤符號以保留重排時的項目身分時，會擲出錯誤。
@@ -142,7 +142,7 @@ const userModel = signal<UserData>({
 });
 ```
 
-HELPFUL: 原生文字控制項如 `<input type=text>` 與 `<textarea>` 不支援 `null`，請用 `''` 表示空值。
+HELPFUL: 原生文字控制項如 `<input type="text">` 與 `<textarea>` 不支援 `null`，請用 `''` 表示空值。
 
 設為 `undefined` 的欄位會被排除在欄位樹之外。模型為 `{value: undefined}` 時，其行為與 `{}` 完全相同——存取該欄位會回傳 `undefined`，而不是 `FieldTree`。
 
@@ -191,7 +191,7 @@ export class LoginComponent {
 
 欄位狀態為每個欄位的值提供反應式訊號，適合用來顯示欄位專屬資訊，或建立衍生狀態。
 
-TIP: 欄位狀態除了 `value()` 之外，還包含更多訊號，例如驗證狀態（如 valid、invalid、errors）、互動追蹤（如 touched、dirty），以及可見性（如 hidden、disabled）。
+TIP: 欄位狀態除了 `value()` 之外，還包含更多訊號，例如驗證狀態（如 valid、invalid、errors）、互動追蹤（如 touched、dirty），以及可用性（如 hidden、disabled）。
 
 完整說明請參閱[欄位狀態管理指南](guide/forms/signals/field-state-management)。
 

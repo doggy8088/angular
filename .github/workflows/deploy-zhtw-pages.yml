@@ -118,7 +118,7 @@ jobs:
           cat > _site/_headers <<'EOF'
           /*
             Cross-Origin-Opener-Policy: same-origin
-            Cross-Origin-Embedder-Policy: credentialless
+            Cross-Origin-Embedder-Policy: require-corp
 
           /assets/images/tutorials/common/*
             Cross-Origin-Resource-Policy: cross-origin
