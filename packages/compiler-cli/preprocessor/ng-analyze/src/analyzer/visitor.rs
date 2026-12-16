@@ -198,7 +198,7 @@ impl<'a, 'b> ClassVisitor<'a, 'b> {
             return;
         }
 
-        let Some(parsed) = process_class_common(
+        let parsed = match process_class_common(
             class,
             node_id,
             self.converter,
@@ -211,22 +211,19 @@ impl<'a, 'b> ClassVisitor<'a, 'b> {
             super_class,
             ctor_params_di.unwrap_or_default(),
             own_signal_members,
-        ) else {
-            return;
+        ) {
+            ClassParseOutcome::NotAngular => return,
+            ClassParseOutcome::DecoratorCollision(decorated_span, message) => {
+                super::class_data::push_issue(
+                    &mut self.diagnostics,
+                    self.file_path,
+                    self.converter,
+                    &ValueIssue::decorator_collision(decorated_span, message),
+                );
+                return;
+            }
+            ClassParseOutcome::Parsed(parsed) => parsed,
         };
-
-        if parsed.primary_decorator_count() > 1 {
-            super::class_data::push_issue(
-                &mut self.diagnostics,
-                self.file_path,
-                self.converter,
-                &ValueIssue::decorator_collision(
-                    parsed.common.decorated_span,
-                    "Two incompatible decorators on class",
-                ),
-            );
-            return;
-        }
 
         let parent_kind = self.semantic.nodes().parent_kind(node_id);
         let has_export_keyword = matches!(
@@ -406,7 +403,7 @@ fn classify(
     } else if let Some(service) = service {
         DecoratorData::Service(service)
     } else {
-        unreachable!("process_class_common returns None when no Angular decorator matched")
+        unreachable!("process_class_common returns NotAngular when no Angular decorator matched")
     };
 
     ClassData {
@@ -526,6 +523,34 @@ struct ParsedMembers {
     host_listeners: Vec<HostListenerData>,
 }
 
+/// Outcome of inspecting a class declaration for Angular decorators.
+enum ClassParseOutcome {
+    /// Class has no recognized Angular decorators.
+    NotAngular,
+    /// Class has colliding Angular decorators (multiple primaries or a duplicate decorator).
+    DecoratorCollision(oxc_span::Span, String),
+    /// Class has a valid Angular decorator set ready for classification.
+    Parsed(ParsedClass),
+}
+
+fn format_decorator_collision_message(
+    first_name: &str,
+    first_start: u32,
+    second_name: &str,
+    second_start: u32,
+) -> String {
+    let (a, b) = if first_start <= second_start {
+        (first_name, second_name)
+    } else {
+        (second_name, first_name)
+    };
+    if a == b {
+        format!("Cannot apply @{a} decorator more than once on the same class")
+    } else {
+        format!("Cannot combine @{a} and @{b} decorators on the same class")
+    }
+}
+
 /// Everything `process_class_common` extracts, before classification.
 struct ParsedClass {
     common: ParsedCommon,
@@ -538,27 +563,11 @@ struct ParsedClass {
     ng_module: Option<NgModuleData>,
 }
 
-impl ParsedClass {
-    /// How many of ngtsc's `HandlerPrecedence.PRIMARY` decorators (`@Component`, `@Directive`,
-    /// `@Pipe`, `@NgModule`) matched. `@Injectable` is WEAK and `@Service` SHARED.
-    fn primary_decorator_count(&self) -> usize {
-        [
-            self.component.is_some(),
-            self.directive.is_some(),
-            self.pipe.is_some(),
-            self.ng_module.is_some(),
-        ]
-        .into_iter()
-        .filter(|matched| *matched)
-        .count()
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn process_class_common<'a>(
     class: &Class<'a>,
     class_node_id: oxc_semantic::NodeId,
-    converter: &Utf8ToUtf16,
+    _converter: &Utf8ToUtf16,
     import_map: &std::collections::HashMap<String, ImportedSymbol>,
     angular_imports: &crate::analyzer::imports::AngularImports,
     semantic: &Semantic<'a>,
@@ -568,7 +577,7 @@ fn process_class_common<'a>(
     super_class: Option<crate::types::analysis::DeclarationTarget>,
     ctor_params_di: Vec<super::CtorParamDi>,
     signal_members: Vec<String>,
-) -> Option<ParsedClass> {
+) -> ClassParseOutcome {
     let class_name = class.id.as_ref().map(|id| id.name.to_string());
     let name_span = class.id.as_ref().map(|id| id.span);
     let mut top_level_reads = enable_hmr.then(|| super::TopLevelReads {
@@ -580,7 +589,6 @@ fn process_class_common<'a>(
         class,
         &ctor_params_di,
         semantic,
-        converter,
         import_map,
         angular_imports,
         &mut jit_removal_spans,
@@ -594,7 +602,6 @@ fn process_class_common<'a>(
     let mut member_removal_spans = Vec::new();
     let member_decorators = super::get_member_decorators(
         class,
-        converter,
         semantic,
         angular_imports,
         semantic.source_text(),
@@ -610,6 +617,9 @@ fn process_class_common<'a>(
     let mut directive: Option<DirectiveData> = None;
     let mut pipe_facts: Option<PipeData> = None;
     let mut ng_module: Option<NgModuleData> = None;
+    let mut first_primary: Option<(&'static str, oxc_span::Span)> = None;
+    let mut first_injectable: Option<oxc_span::Span> = None;
+    let mut first_service: Option<oxc_span::Span> = None;
     let mut ng_decorator_spans: Vec<oxc_span::Span> = Vec::new();
     let mut decorator_issues = Vec::new();
 
@@ -617,6 +627,43 @@ fn process_class_common<'a>(
         if let Some(name) =
             super::utils::get_canonical_decorator_name(decorator, semantic, angular_imports)
         {
+            let collision = match name {
+                "Component" | "Directive" | "Pipe" | "NgModule" => {
+                    if let Some((prev_name, prev_span)) = first_primary {
+                        Some((prev_name, prev_span.start, name, decorator.span.start))
+                    } else {
+                        first_primary = Some((name, decorator.span));
+                        None
+                    }
+                }
+                "Injectable" => {
+                    if let Some(prev_span) = first_injectable {
+                        Some(("Injectable", prev_span.start, "Injectable", decorator.span.start))
+                    } else {
+                        first_injectable = Some(decorator.span);
+                        None
+                    }
+                }
+                "Service" => {
+                    if let Some(prev_span) = first_service {
+                        Some(("Service", prev_span.start, "Service", decorator.span.start))
+                    } else {
+                        first_service = Some(decorator.span);
+                        None
+                    }
+                }
+                _ => None,
+            };
+            if let Some((a_name, a_start, b_name, b_start)) = collision {
+                let decorated_span = oxc_span::Span::new(
+                    declaration_statement_start(class, class_node_id, semantic),
+                    class.span.end,
+                );
+                return ClassParseOutcome::DecoratorCollision(
+                    decorated_span,
+                    format_decorator_collision_message(a_name, a_start, b_name, b_start),
+                );
+            }
             decorator_issues.extend(super::utils::class_decorator_argument_issue(
                 decorator, name,
             ));
@@ -653,7 +700,7 @@ fn process_class_common<'a>(
     }
 
     if ng_decorator_spans.is_empty() {
-        return None;
+        return ClassParseOutcome::NotAngular;
     }
 
     if service.is_some() && !angular_imports.is_core {
@@ -662,11 +709,25 @@ fn process_class_common<'a>(
                 && super::utils::get_canonical_decorator_name(decorator, semantic, angular_imports)
                     != Some("Service")
         });
-        if let Some(other) = other_core_decorator {
-            decorator_issues.push(ValueIssue::decorator_collision(
-                other.span,
-                "Cannot apply more than one Angular decorator on an @Service class.",
-            ));
+        if let (Some(service_span), Some(other)) = (first_service, other_core_decorator) {
+            let other_name =
+                super::utils::get_canonical_decorator_name(other, semantic, angular_imports)
+                    .map(str::to_string)
+                    .or_else(|| {
+                        super::utils::reported_decorator_name(other, angular_imports, import_map)
+                    });
+            let message = match other_name {
+                Some(other_name) => format_decorator_collision_message(
+                    "Service",
+                    service_span.start,
+                    &other_name,
+                    other.span.start,
+                ),
+                None => {
+                    "Cannot apply more than one Angular decorator on an @Service class.".to_string()
+                }
+            };
+            decorator_issues.push(ValueIssue::decorator_collision(other.span, message));
         }
     }
 
@@ -723,8 +784,12 @@ fn process_class_common<'a>(
         top_level_reads.as_mut(),
         &mut member_io.issues,
     ));
-    let (host_bindings, host_listeners) =
-        host_binding::extract_host_bindings_listeners(class, eval, angular_imports);
+    let (host_bindings, host_listeners) = host_binding::extract_host_bindings_listeners(
+        class,
+        eval,
+        angular_imports,
+        &mut member_io.issues,
+    );
 
     let extracted_type_parameters = extract_type_parameters(
         &class.type_parameters,
@@ -777,7 +842,7 @@ fn process_class_common<'a>(
         class.span.end,
     );
 
-    Some(ParsedClass {
+    ClassParseOutcome::Parsed(ParsedClass {
         common: ParsedCommon {
             ng_decorator_spans,
             non_ng_decorator_spans,
@@ -1011,10 +1076,7 @@ pub fn analyze_parsed<'a>(
     );
     visitor.process_classes();
 
-    let mut imports_end = super::imports::find_imports_end(program, source_text);
-    if let Some(mut conv) = converter.converter() {
-        conv.convert_offset(&mut imports_end);
-    }
+    let imports_end = super::imports::find_imports_end(program, source_text);
 
     let output = visitor.into_results();
     let mut source_file_validator_diagnostics = Vec::new();
@@ -2221,6 +2283,32 @@ export class MyDirective {}
                 .decorator_name
                 .as_deref(),
             Some("Component")
+        );
+    }
+
+    #[test]
+    fn test_aliased_duplicate_component_decorator_collides() {
+        let fs = create_test_fs(&[
+            (
+                "/test/tsconfig.json",
+                r#"{"compilerOptions": {}, "files": ["app.ts"]}"#,
+            ),
+            (
+                "/test/app.ts",
+                r#"
+import { Component, Component as Comp } from '@angular/core';
+
+@Component({ selector: 'first', template: '', standalone: true })
+@Comp({ selector: 'second', template: '', standalone: true })
+export class DuplicateComp {}
+"#,
+            ),
+        ]);
+
+        let results = run_analyzer(fs, "/test/tsconfig.json", false);
+        assert!(
+            find_class(&results, "DuplicateComp").is_none(),
+            "Class with duplicate @Component decorators should be dropped with a collision error"
         );
     }
 
@@ -3683,57 +3771,42 @@ export class Cmp {}
             true,
         );
 
-        use crate::analyzer::ExtractedDependency;
         use crate::host::ImportKind as HostImportKind;
+        fn dep_summary<'a>(
+            source: &str,
+            deps: &'a [crate::analyzer::ExtractedDependency],
+        ) -> Vec<(&'a str, crate::host::ImportKind, bool)> {
+            deps.iter()
+                .map(|d| {
+                    let span = d.span.expect("extracted dependency must carry a span");
+                    let text = &source[span.start as usize..span.end as usize];
+                    assert_eq!(
+                        text,
+                        format!("'{}'", d.specifier),
+                        "span for {} must cover its string literal",
+                        d.specifier
+                    );
+                    (d.specifier.as_str(), d.kind, d.type_only)
+                })
+                .collect()
+        }
         assert_eq!(
-            analysis.static_dependencies,
+            dep_summary(source, &analysis.static_dependencies),
             vec![
-                ExtractedDependency {
-                    specifier: "@angular/core".to_string(),
-                    kind: HostImportKind::Static,
-                    type_only: false,
-                },
-                ExtractedDependency {
-                    specifier: "./styles".to_string(),
-                    kind: HostImportKind::Static,
-                    type_only: false,
-                },
-                ExtractedDependency {
-                    specifier: "./reexport".to_string(),
-                    kind: HostImportKind::ReExport,
-                    type_only: false,
-                },
+                ("@angular/core", HostImportKind::Static, false),
+                ("./styles", HostImportKind::Static, false),
+                ("./reexport", HostImportKind::ReExport, false),
             ]
         );
         assert_eq!(
-            analysis.dynamic_dependencies,
+            dep_summary(source, &analysis.dynamic_dependencies),
             vec![
                 // Outside the static import graph, as in ngtsc, yet a runtime import to the host.
-                ExtractedDependency {
-                    specifier: "./mixed-default".to_string(),
-                    kind: HostImportKind::Static,
-                    type_only: false,
-                },
-                ExtractedDependency {
-                    specifier: "./foo".to_string(),
-                    kind: HostImportKind::Static,
-                    type_only: true,
-                },
-                ExtractedDependency {
-                    specifier: "./bar-types".to_string(),
-                    kind: HostImportKind::ReExport,
-                    type_only: true,
-                },
-                ExtractedDependency {
-                    specifier: "./ts-import-type".to_string(),
-                    kind: HostImportKind::TypeImport,
-                    type_only: true,
-                },
-                ExtractedDependency {
-                    specifier: "./lazy".to_string(),
-                    kind: HostImportKind::Dynamic,
-                    type_only: false,
-                },
+                ("./mixed-default", HostImportKind::Static, false),
+                ("./foo", HostImportKind::Static, true),
+                ("./bar-types", HostImportKind::ReExport, true),
+                ("./ts-import-type", HostImportKind::TypeImport, true),
+                ("./lazy", HostImportKind::Dynamic, false),
             ]
         );
 

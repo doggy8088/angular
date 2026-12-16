@@ -177,7 +177,7 @@ Angular 路由公開了四個主要的自訂領域：
 - **捲動位置維護**：在長清單或無限捲動的實作中保留捲動位置
 - **分頁式介面**：在分頁之間切換時維持元件狀態
 
-### 建立自訂路由重用策略
+### 建立自訂路由重用策略 {#creating-a-custom-route-reuse-strategy}
 
 Angular 的 `RouteReuseStrategy` 類別讓你透過「分離路由控點」的概念，自訂導覽行為。
 
@@ -246,6 +246,8 @@ export class CustomRouteReuseStrategy implements RouteReuseStrategy {
 ```
 
 IMPORTANT: 繼承的路由[資源](guide/routing/data-fetching-with-resources#resource-inheritance)在搭配自訂 `RouteReuseStrategy` 時無法運作，若該策略分離了某條路由，卻沒有同時分離其所依賴資源的祖先路由。
+
+IMPORTANT: 分離的路由會保留其原始的元件注入器。若某個策略分離了一條路由，卻沒有同時分離它所依賴其元件 `providers` 的祖先路由，重新接上的元件會繼續使用已銷毀祖先路由的服務，而不是重新建立的那個祖先路由的服務。為避免這種情況，請分離共同的祖先路由，或在路由層級或環境層級提供共用服務。
 
 ### 手動銷毀分離的路由控點 {#manually-destroying-detached-route-handles}
 

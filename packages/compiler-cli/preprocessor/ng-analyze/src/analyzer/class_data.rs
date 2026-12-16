@@ -636,6 +636,47 @@ impl ComponentData {
             Some(DEFAULT_COMPONENT_SELECTOR),
         )
     }
+
+    /// The resolved `ViewEncapsulation` enum value (`0` = Emulated, `2` = None, `3` = ShadowDom,
+    /// `4` = ExperimentalIsolatedShadowDom), falling back to local text resolution when
+    /// `@angular/core` is not resolved in the virtual filesystem.
+    pub fn effective_encapsulation(&self) -> Option<i32> {
+        self.encapsulation
+            .as_ref()
+            .and_then(|e| e.get_optional())
+            .map(|v| v.0)
+            .or_else(|| {
+                self.encapsulation_text
+                    .as_deref()
+                    .and_then(|text| VIEW_ENCAPSULATION.resolve_locally(text))
+            })
+    }
+
+    /// The resolved `ChangeDetectionStrategy` enum value (`0` = OnPush, `1` = Default/Eager),
+    /// as ngtsc's full-compilation `resolveEnumValue` yields it for
+    /// `R3ComponentMetadata.changeDetection`. Falls back to local text resolution (from
+    /// `source_text`, the declaring file) when `@angular/core` is not resolved in the virtual
+    /// filesystem, and yields `None` for a member of a foreign enum, exactly as the wire
+    /// projection's `read_core_enum_field` does.
+    pub fn effective_change_detection(&self, source_text: &str) -> Option<i32> {
+        if let Some(value) = self
+            .change_detection
+            .as_ref()
+            .and_then(|r| r.get_optional())
+        {
+            return Some(value.0);
+        }
+        if self
+            .change_detection
+            .as_ref()
+            .is_some_and(|r| crate::evaluator::is_enum_member_value(r.raw()))
+        {
+            return None;
+        }
+        self.change_detection_span
+            .and_then(|s| source_text.get(s.start as usize..s.end as usize))
+            .and_then(|text| CHANGE_DETECTION_STRATEGY.resolve_locally(text))
+    }
 }
 /// A decorator or member that failed one of ngtsc's analysis-time checks, reported by
 /// `validate()` on `span` with ngtsc's code and message.
@@ -1119,6 +1160,7 @@ pub struct UrlData {
     pub id_kind: Option<crate::host::IdKind>,
     pub string_literal_span: Option<oxc_span::Span>,
     pub is_missing: bool,
+    pub host_error: Option<String>,
 }
 
 impl UrlData {
@@ -1449,6 +1491,7 @@ impl ProviderFieldData {
 
 #[derive(Clone, Debug)]
 pub struct DependencyData {
+    pub span: oxc_span::Span,
     pub token_span: Option<oxc_span::Span>,
     pub host: bool,
     pub optional: bool,
@@ -2816,38 +2859,52 @@ impl ClassData {
                 continue;
             };
 
-            if name.get_optional().is_none() {
-                if cx.mode == WireMode::Syntax {
-                    if let Some(unresolved_span) = local_unresolved_const_span(name.raw()) {
+            match name.get_optional() {
+                Some(prop_name) => {
+                    if is_bracketed_host_binding_name(&prop_name) {
                         push_error(
                             diagnostics,
                             file_path,
                             converter,
-                            crate::ErrorCode::LOCAL_COMPILATION_UNRESOLVED_CONST,
-                            unresolved_span,
-                            "Unresolved identifier found for @HostBinding's argument! Did you \
-                             import this identifier from a file outside of the compilation unit? \
-                             This is not allowed when Angular compiler runs in local mode. \
-                             Possible solutions: 1) Move the declaration into a file within the \
-                             compilation unit, 2) Inline the argument"
-                                .to_string(),
+                            crate::ErrorCode::HOST_BINDING_PARSE_ERROR,
+                            binding.decorator_span,
+                            bracketed_host_binding_error(&prop_name),
                         );
-                        continue;
                     }
                 }
-                if crate::evaluator::value::demote_ambient_global_holes(name.raw().clone())
-                    .contains_incomplete()
-                {
-                    continue;
+                None => {
+                    if cx.mode == WireMode::Syntax {
+                        if let Some(unresolved_span) = local_unresolved_const_span(name.raw()) {
+                            push_error(
+                                diagnostics,
+                                file_path,
+                                converter,
+                                crate::ErrorCode::LOCAL_COMPILATION_UNRESOLVED_CONST,
+                                unresolved_span,
+                                "Unresolved identifier found for @HostBinding's argument! Did you \
+                                 import this identifier from a file outside of the compilation unit? \
+                                 This is not allowed when Angular compiler runs in local mode. \
+                                 Possible solutions: 1) Move the declaration into a file within the \
+                                 compilation unit, 2) Inline the argument"
+                                    .to_string(),
+                            );
+                            continue;
+                        }
+                    }
+                    if crate::evaluator::value::demote_ambient_global_holes(name.raw().clone())
+                        .contains_incomplete()
+                    {
+                        continue;
+                    }
+                    push_error(
+                        diagnostics,
+                        file_path,
+                        converter,
+                        crate::ErrorCode::VALUE_HAS_WRONG_TYPE,
+                        binding.decorator_span,
+                        "@HostBinding's argument must be a string".to_string(),
+                    );
                 }
-                push_error(
-                    diagnostics,
-                    file_path,
-                    converter,
-                    crate::ErrorCode::VALUE_HAS_WRONG_TYPE,
-                    binding.decorator_span,
-                    "@HostBinding's argument must be a string".to_string(),
-                );
             }
         }
 
@@ -2856,46 +2913,63 @@ impl ClassData {
         // https://github.com/angular/angular/blob/5b525f9/packages/compiler-cli/src/ngtsc/annotations/directive/src/shared.ts#L719-L754
         // https://github.com/angular/angular/blob/5b525f9/packages/compiler-cli/src/ngtsc/annotations/directive/src/shared.ts#L1092-L1107
         for listener in &d.host_listeners {
-            if listener.resolved_event_name.get_optional().is_none() {
-                if cx.mode == WireMode::Syntax {
-                    if let Some(unresolved_span) =
-                        local_unresolved_const_span(listener.resolved_event_name.raw())
+            match listener.resolved_event_name.get_optional() {
+                Some(event_name) => {
+                    if listener.event_name.is_some()
+                        && is_parenthesized_host_listener_name(&event_name)
                     {
                         push_error(
                             diagnostics,
                             file_path,
                             converter,
-                            crate::ErrorCode::LOCAL_COMPILATION_UNRESOLVED_CONST,
-                            unresolved_span,
-                            "Unresolved identifier found for @HostListener's event name argument! \
-                             Did you import this identifier from a file outside of the \
-                             compilation unit? This is not allowed when Angular compiler runs in \
-                             local mode. Possible solutions: 1) Move the declaration into a file \
-                             within the compilation unit, 2) Inline the argument"
-                                .to_string(),
+                            crate::ErrorCode::HOST_BINDING_PARSE_ERROR,
+                            listener.decorator_span,
+                            parenthesized_host_listener_error(&event_name),
                         );
                         continue;
                     }
                 }
-                if crate::evaluator::value::demote_ambient_global_holes(
-                    listener.resolved_event_name.raw().clone(),
-                )
-                .contains_incomplete()
-                {
+                None => {
+                    if cx.mode == WireMode::Syntax {
+                        if let Some(unresolved_span) =
+                            local_unresolved_const_span(listener.resolved_event_name.raw())
+                        {
+                            push_error(
+                                diagnostics,
+                                file_path,
+                                converter,
+                                crate::ErrorCode::LOCAL_COMPILATION_UNRESOLVED_CONST,
+                                unresolved_span,
+                                "Unresolved identifier found for @HostListener's event name argument! \
+                                 Did you import this identifier from a file outside of the \
+                                 compilation unit? This is not allowed when Angular compiler runs in \
+                                 local mode. Possible solutions: 1) Move the declaration into a file \
+                                 within the compilation unit, 2) Inline the argument"
+                                    .to_string(),
+                            );
+                            continue;
+                        }
+                    }
+                    if crate::evaluator::value::demote_ambient_global_holes(
+                        listener.resolved_event_name.raw().clone(),
+                    )
+                    .contains_incomplete()
+                    {
+                        continue;
+                    }
+                    push_error(
+                        diagnostics,
+                        file_path,
+                        converter,
+                        crate::ErrorCode::VALUE_HAS_WRONG_TYPE,
+                        listener
+                            .event_name
+                            .as_ref()
+                            .map_or(listener.decorator_span, |name| name.span),
+                        "@HostListener's event name argument must be a string".to_string(),
+                    );
                     continue;
                 }
-                push_error(
-                    diagnostics,
-                    file_path,
-                    converter,
-                    crate::ErrorCode::VALUE_HAS_WRONG_TYPE,
-                    listener
-                        .event_name
-                        .as_ref()
-                        .map_or(listener.decorator_span, |name| name.span),
-                    "@HostListener's event name argument must be a string".to_string(),
-                );
-                continue;
             }
 
             for err in &listener.args_errors {
@@ -3050,7 +3124,14 @@ impl ClassData {
 
         if let Some(ref urls) = c.style_urls {
             for u in urls {
-                if u.is_missing {
+                if let Some(ref err) = u.host_error {
+                    let span = u.string_literal_span.unwrap_or(default_span);
+                    diagnostics.push(crate::NgDiagnostic::host_error(
+                        file_path.to_string_lossy().into_owned(),
+                        Some(crate::types::metadata::SpanMetadata::new(span, converter)),
+                        err.clone(),
+                    ));
+                } else if u.is_missing {
                     let span = u.string_literal_span.unwrap_or(default_span);
                     push_error(
                         diagnostics,
@@ -3065,7 +3146,14 @@ impl ClassData {
         }
 
         if let Some(ref t_url) = c.template_url {
-            if t_url.is_missing {
+            if let Some(ref err) = t_url.host_error {
+                let span = c.template_url_span.unwrap_or(default_span);
+                diagnostics.push(crate::NgDiagnostic::host_error(
+                    file_path.to_string_lossy().into_owned(),
+                    Some(crate::types::metadata::SpanMetadata::new(span, converter)),
+                    err.clone(),
+                ));
+            } else if t_url.is_missing {
                 let span = c.template_url_span.unwrap_or(default_span);
                 push_error(
                     diagnostics,
@@ -3545,6 +3633,36 @@ fn check_custom_element_selector_for_errors(selector: &str) -> Option<&'static s
     }
 
     None
+}
+
+fn is_bracketed_host_binding_name(name: &str) -> bool {
+    name.starts_with('[') && name.ends_with(']')
+}
+
+fn is_parenthesized_host_listener_name(name: &str) -> bool {
+    name.starts_with('(') && name.ends_with(')')
+}
+
+fn bracketed_host_binding_error(name: &str) -> String {
+    let inner = &name[1..name.len() - 1];
+    if inner.is_empty() {
+        format!("@HostBinding property name '{name}' cannot be wrapped in square brackets.")
+    } else {
+        format!(
+            "@HostBinding property name '{name}' cannot be wrapped in square brackets. Use '{inner}' instead."
+        )
+    }
+}
+
+fn parenthesized_host_listener_error(name: &str) -> String {
+    let inner = &name[1..name.len() - 1];
+    if inner.is_empty() {
+        format!("@HostListener event name '{name}' cannot be wrapped in parentheses.")
+    } else {
+        format!(
+            "@HostListener event name '{name}' cannot be wrapped in parentheses. Use '{inner}' instead."
+        )
+    }
 }
 
 /// Returns the unresolved identifier span when `value` corresponds to ngtsc's
@@ -4500,11 +4618,19 @@ impl ClassData {
                 .map(|s| crate::types::metadata::SpanMetadata::new(s, cx.converter)),
             class_name: self.class_name.clone(),
             r#ref: class_ref,
-            constructor_params: self.constructor_params.clone(),
+            constructor_params: self
+                .constructor_params
+                .as_ref()
+                .map(|params| params.iter().map(|p| p.to_wire(cx.converter)).collect()),
             member_decorators: if self.member_decorators.is_empty() {
                 None
             } else {
-                Some(self.member_decorators.clone())
+                Some(
+                    self.member_decorators
+                        .iter()
+                        .map(|m| m.to_wire(cx.converter))
+                        .collect(),
+                )
             },
             later_declaration_references: self
                 .later_declaration_references
@@ -4554,13 +4680,22 @@ impl ClassData {
                     m.host_bindings
                         .iter()
                         .filter(|b| b.arguments.len() <= 1)
-                        .map(|b| {
-                            let host_property_name = self.read_optional_field(
+                        .filter_map(|b| {
+                            let host_property_name = match self.read_optional_field(
                                 b.host_property_name.as_ref(),
                                 cx,
                                 "host_bindings.host_property_name",
-                            )?;
-                            Ok(b.to_wire(host_property_name, cx.source_text, cx.converter))
+                            ) {
+                                Ok(v) => v,
+                                Err(e) => return Some(Err(e)),
+                            };
+                            if host_property_name
+                                .as_deref()
+                                .is_some_and(is_bracketed_host_binding_name)
+                            {
+                                return None;
+                            }
+                            Some(Ok(b.to_wire(host_property_name, cx.source_text, cx.converter)))
                         })
                         .collect::<Result<Vec<_>, WireError>>()
                 })
@@ -4570,13 +4705,23 @@ impl ClassData {
                 .map(|m| {
                     m.host_listeners
                         .iter()
-                        .map(|l| {
-                            let resolved_event_name = self.read_optional_field(
+                        .filter_map(|l| {
+                            let resolved_event_name = match self.read_optional_field(
                                 Some(&l.resolved_event_name),
                                 cx,
                                 "host_listeners.resolved_event_name",
-                            )?;
-                            Ok(l.to_wire(resolved_event_name, cx.source_text, cx.converter))
+                            ) {
+                                Ok(v) => v,
+                                Err(e) => return Some(Err(e)),
+                            };
+                            if l.event_name.is_some()
+                                && resolved_event_name
+                                    .as_deref()
+                                    .is_some_and(is_parenthesized_host_listener_name)
+                            {
+                                return None;
+                            }
+                            Some(Ok(l.to_wire(resolved_event_name, cx.source_text, cx.converter)))
                         })
                         .collect::<Result<Vec<_>, WireError>>()
                 })

@@ -3341,6 +3341,266 @@ runInEachFileSystem((os: string) => {
         verifyThrownError(ErrorCode.HOST_BINDING_PARSE_ERROR, 'Property binding must be string');
       });
 
+      it('should report a diagnostic when `@HostBinding` is placed on a regular method', () => {
+        env.tsconfig({});
+        const source = `
+              import {Component, Directive, HostBinding} from '@angular/core';
+
+              @Directive({selector: 'test-dir'})
+              export class TestDir {
+                @HostBinding('class.active')
+                isActive() {
+                  return true;
+                }
+              }
+
+              @Component({selector: 'test-cmp', template: ''})
+              export class TestCmp {
+                @HostBinding()
+                title() {
+                  return 'hello';
+                }
+              }
+            `;
+        env.write('test.ts', source);
+
+        const diags = env.driveDiagnostics();
+        expect(diags.map((d) => [d.code, d.messageText])).toEqual([
+          [
+            ngErrorCode(ErrorCode.DECORATOR_UNEXPECTED),
+            '@HostBinding must be placed on a property or accessor.',
+          ],
+          [
+            ngErrorCode(ErrorCode.DECORATOR_UNEXPECTED),
+            '@HostBinding must be placed on a property or accessor.',
+          ],
+        ]);
+        expect(diags.map((d) => source.slice(d.start!, d.start! + d.length!))).toEqual([
+          "@HostBinding('class.active')",
+          '@HostBinding()',
+        ]);
+      });
+
+      it('should report only NG1005 once when a method has stacked `@HostBinding` decorators or invalid arguments', () => {
+        env.tsconfig({});
+        env.write(
+          'test.ts',
+          `
+              import {Directive, HostBinding} from '@angular/core';
+
+              @Directive({selector: 'test-dir'})
+              export class TestDir {
+                @HostBinding(123 as any)
+                @HostBinding('class.b')
+                isActive() {
+                  return true;
+                }
+              }
+            `,
+        );
+
+        const diags = env.driveDiagnostics();
+        expect(diags.map((d) => [d.code, d.messageText])).toEqual([
+          [
+            ngErrorCode(ErrorCode.DECORATOR_UNEXPECTED),
+            '@HostBinding must be placed on a property or accessor.',
+          ],
+        ]);
+      });
+
+      it('should report a diagnostic when `@HostBinding` is placed on a private method with ES decorators', () => {
+        env.tsconfig({experimentalDecorators: false});
+        env.write(
+          'test.ts',
+          `
+              import {Directive, HostBinding} from '@angular/core';
+
+              @Directive({selector: 'priv-dir'})
+              export class PrivDir {
+                @HostBinding('class.active')
+                #isActive() {
+                  return true;
+                }
+              }
+            `,
+        );
+
+        verifyThrownError(
+          ErrorCode.DECORATOR_UNEXPECTED,
+          '@HostBinding must be placed on a property or accessor.',
+        );
+      });
+
+      it('should report `@HostBinding` on a regular method in local compilation mode', () => {
+        env.tsconfig({compilationMode: 'experimental-local'});
+        env.write(
+          'test.ts',
+          `
+              import {Directive, HostBinding} from '@angular/core';
+
+              @Directive({selector: 'test-dir'})
+              export class TestDir {
+                @HostBinding('class.active')
+                isActive() {
+                  return true;
+                }
+              }
+            `,
+        );
+
+        verifyThrownError(
+          ErrorCode.DECORATOR_UNEXPECTED,
+          '@HostBinding must be placed on a property or accessor.',
+        );
+      });
+
+      it('should allow `@HostBinding` on properties, accessors, and auto-accessors, and ignore static methods', () => {
+        env.tsconfig({});
+        env.write(
+          'test.ts',
+          `
+              import {Directive, HostBinding, HostListener} from '@angular/core';
+
+              @Directive({selector: 'test-dir'})
+              export class TestDir {
+                private _ready = false;
+
+                @HostBinding('class.active') isActive = true;
+                @HostBinding('class.auto') accessor isAuto = true;
+
+                @HostBinding('attr.title')
+                get title() {
+                  return 'hi';
+                }
+
+                @HostBinding('class.ready')
+                set ready(v: boolean) {
+                  this._ready = v;
+                }
+                get ready() {
+                  return this._ready;
+                }
+
+                @HostBinding('class.ignored')
+                static staticMethod() {
+                  return true;
+                }
+
+                @HostListener('click')
+                onClick() {}
+              }
+            `,
+        );
+
+        expect(env.driveDiagnostics()).toEqual([]);
+      });
+
+      it('should report a diagnostic when `@HostBinding` wraps a property name in square brackets', () => {
+        env.tsconfig({});
+        env.write(
+          'test.ts',
+          `
+              import {Directive, HostBinding} from '@angular/core';
+
+              @Directive({selector: 'test-dir'})
+              export class TestDir {
+                @HostBinding('[class.active]') isActive = true;
+              }
+            `,
+        );
+        verifyThrownError(
+          ErrorCode.HOST_BINDING_PARSE_ERROR,
+          "@HostBinding property name '[class.active]' cannot be wrapped in square brackets. Use 'class.active' instead.",
+        );
+      });
+
+      it('should report a diagnostic when `@HostListener` wraps an event name in parentheses', () => {
+        env.tsconfig({});
+        env.write(
+          'test.ts',
+          `
+              import {Directive, HostListener} from '@angular/core';
+
+              @Directive({selector: 'test-dir'})
+              export class TestDir {
+                @HostListener('(click)') onClick() {}
+              }
+            `,
+        );
+        verifyThrownError(
+          ErrorCode.HOST_BINDING_PARSE_ERROR,
+          "@HostListener event name '(click)' cannot be wrapped in parentheses. Use 'click' instead.",
+        );
+      });
+
+      it('should omit the replacement suggestion for empty brackets or parentheses', () => {
+        env.tsconfig({});
+        env.write(
+          'test.ts',
+          `
+              import {Directive, HostBinding, HostListener} from '@angular/core';
+
+              @Directive({selector: 'empty-binding-dir'})
+              export class EmptyBindingDir {
+                @HostBinding('[]') emptyProp = true;
+              }
+
+              @Directive({selector: 'empty-listener-dir'})
+              export class EmptyListenerDir {
+                @HostListener('()') emptyEvent() {}
+              }
+            `,
+        );
+        const diags = env.driveDiagnostics();
+        expect(diags.map((d) => [d.code, d.messageText])).toEqual([
+          [
+            ngErrorCode(ErrorCode.HOST_BINDING_PARSE_ERROR),
+            "@HostBinding property name '[]' cannot be wrapped in square brackets.",
+          ],
+          [
+            ngErrorCode(ErrorCode.HOST_BINDING_PARSE_ERROR),
+            "@HostListener event name '()' cannot be wrapped in parentheses.",
+          ],
+        ]);
+      });
+
+      it('should report only NG5001 when `@HostListener` has parenthesized name and invalid args', () => {
+        env.tsconfig({});
+        env.write(
+          'test.ts',
+          `
+              import {Directive, HostListener} from '@angular/core';
+
+              @Directive({selector: 'test-dir'})
+              export class TestDir {
+                @HostListener('(click)', 123 as any) onClick() {}
+              }
+            `,
+        );
+        const diags = env.driveDiagnostics();
+        expect(diags.map((d) => d.code)).toEqual([ngErrorCode(ErrorCode.HOST_BINDING_PARSE_ERROR)]);
+      });
+
+      it('should ignore no-arg `@HostBinding()` and `@HostListener()` regardless of member name', () => {
+        env.tsconfig({});
+        env.write(
+          'test.ts',
+          `
+              import {Directive, HostBinding, HostListener} from '@angular/core';
+
+              @Directive({selector: 'test-dir'})
+              export class TestDir {
+                @HostBinding() '[class.active]' = true;
+                @HostListener() '(click)'() {}
+              }
+            `,
+        );
+        const diags = env.driveDiagnostics();
+        expect(
+          diags.filter((d) => d.code === ngErrorCode(ErrorCode.HOST_BINDING_PARSE_ERROR)),
+        ).toEqual([]);
+      });
+
       it('should throw error if @Directive.queries field has wrong type', () => {
         env.tsconfig({});
         env.write(
@@ -3794,7 +4054,233 @@ runInEachFileSystem((os: string) => {
 
         const errors = env.driveDiagnostics();
         expect(errors.length).toBe(1);
-        expect(errors[0].messageText).toContain('Two incompatible decorators on class');
+        expect(errors[0].messageText).toContain(
+          'Cannot combine @Component and @Directive decorators on the same class',
+        );
+      });
+
+      it('should error on duplicate `@Component` decorators on the same class', () => {
+        env.write(
+          'test.ts',
+          `
+        import {Component} from '@angular/core';
+
+        @Component({selector: 'first', template: ''})
+        @Component({selector: 'second', template: ''})
+        class ShouldNotCompile {}
+      `,
+        );
+
+        const errors = env.driveDiagnostics();
+        expect(errors.length).toBe(1);
+        expect(errors[0].code).toBe(ngErrorCode(ErrorCode.DECORATOR_COLLISION));
+        expect(errors[0].messageText).toContain(
+          'Cannot apply @Component decorator more than once on the same class',
+        );
+      });
+
+      it('should error on aliased duplicate `@Component` decorators on the same class', () => {
+        env.write(
+          'test.ts',
+          `
+        import {Component, Component as Comp} from '@angular/core';
+
+        @Component({selector: 'first', template: ''})
+        @Comp({selector: 'second', template: ''})
+        class ShouldNotCompile {}
+      `,
+        );
+
+        const errors = env.driveDiagnostics();
+        expect(errors.length).toBe(1);
+        expect(errors[0].code).toBe(ngErrorCode(ErrorCode.DECORATOR_COLLISION));
+        expect(errors[0].messageText).toContain(
+          'Cannot apply @Component decorator more than once on the same class',
+        );
+      });
+
+      it('should error on duplicate `@Directive`, `@Pipe`, `@NgModule`, `@Injectable`, and `@Service` decorators on the same class', () => {
+        env.write(
+          'test.ts',
+          `
+        import {Directive, Injectable, NgModule, Pipe, PipeTransform, Service} from '@angular/core';
+
+        @Directive({selector: '[a]'})
+        @Directive({selector: '[b]'})
+        class DupDir {}
+
+        @Pipe({name: 'a'})
+        @Pipe({name: 'b'})
+        class DupPipe implements PipeTransform {
+          transform(v: unknown) { return v; }
+        }
+
+        @NgModule({})
+        @NgModule({})
+        class DupModule {}
+
+        @Injectable({providedIn: 'root'})
+        @Injectable()
+        class DupInjectable {}
+
+        @Service()
+        @Service()
+        class DupService {}
+      `,
+        );
+
+        const errors = env.driveDiagnostics();
+        expect(errors.map((e) => [e.code, e.messageText])).toEqual([
+          [
+            ngErrorCode(ErrorCode.DECORATOR_COLLISION),
+            'Cannot apply @Directive decorator more than once on the same class',
+          ],
+          [
+            ngErrorCode(ErrorCode.DECORATOR_COLLISION),
+            'Cannot apply @Pipe decorator more than once on the same class',
+          ],
+          [
+            ngErrorCode(ErrorCode.DECORATOR_COLLISION),
+            'Cannot apply @NgModule decorator more than once on the same class',
+          ],
+          [
+            ngErrorCode(ErrorCode.DECORATOR_COLLISION),
+            'Cannot apply @Injectable decorator more than once on the same class',
+          ],
+          [
+            ngErrorCode(ErrorCode.DECORATOR_COLLISION),
+            'Cannot apply @Service decorator more than once on the same class',
+          ],
+        ]);
+      });
+
+      it('should error on uncalled duplicate decorators and `@Injectable` + duplicate `@NgModule`', () => {
+        env.write(
+          'test.ts',
+          `
+        import {Component, Injectable, NgModule} from '@angular/core';
+
+        // @ts-ignore
+        @Component
+        @Component({selector: 'second', template: ''})
+        class UncalledAndCalled {}
+
+        // @ts-ignore
+        @Component
+        // @ts-ignore
+        @Component
+        class BothUncalled {}
+
+        // @ts-ignore
+        @Injectable
+        @Injectable()
+        class UncalledAndCalledInjectable {}
+
+        @Injectable()
+        @NgModule({})
+        @NgModule({})
+        class InjectableAndDupModule {}
+      `,
+        );
+
+        const errors = env.driveDiagnostics();
+        expect(errors.map((e) => [e.code, e.messageText])).toEqual([
+          [
+            ngErrorCode(ErrorCode.DECORATOR_COLLISION),
+            'Cannot apply @Component decorator more than once on the same class',
+          ],
+          [
+            ngErrorCode(ErrorCode.DECORATOR_COLLISION),
+            'Cannot apply @Component decorator more than once on the same class',
+          ],
+          [
+            ngErrorCode(ErrorCode.DECORATOR_COLLISION),
+            'Cannot apply @Injectable decorator more than once on the same class',
+          ],
+          [
+            ngErrorCode(ErrorCode.DECORATOR_COLLISION),
+            'Cannot apply @NgModule decorator more than once on the same class',
+          ],
+        ]);
+      });
+
+      it('should report the earliest source-order collision when 3+ decorators collide', () => {
+        env.write(
+          'test.ts',
+          `
+        import * as core from '@angular/core';
+        import {Component, Directive, Injectable, NgModule, Pipe, PipeTransform, Service} from '@angular/core';
+
+        @Directive({selector: '[d]'})
+        @Component({selector: 'c', template: ''})
+        class DirBeforeComp {}
+
+        @Component({selector: 'a', template: ''})
+        @Component({selector: 'b', template: ''})
+        @Directive({selector: '[c]'})
+        class DupCompThenDir {}
+
+        @Directive({selector: '[c]'})
+        @Component({selector: 'a', template: ''})
+        @Component({selector: 'b', template: ''})
+        class DirThenDupComp {}
+
+        @Pipe({name: 'p'})
+        @Directive({selector: '[d]'})
+        @Component({selector: 'c', template: ''})
+        class ThreePrimaries implements PipeTransform {
+          transform(v: unknown) { return v; }
+        }
+
+        @Component({selector: 'c', template: ''})
+        @NgModule({})
+        @Injectable()
+        @Injectable()
+        class CompModDupInj {}
+
+        @Injectable()
+        @Injectable()
+        @Service()
+        @Service()
+        class DupInjThenDupSvc {}
+
+        @core.Component({selector: 'ns1', template: ''})
+        @core.Component({selector: 'ns2', template: ''})
+        class NamespacedDupComp {}
+      `,
+        );
+
+        const errors = env.driveDiagnostics();
+        expect(errors.map((e) => [e.code, e.messageText])).toEqual([
+          [
+            ngErrorCode(ErrorCode.DECORATOR_COLLISION),
+            'Cannot combine @Directive and @Component decorators on the same class',
+          ],
+          [
+            ngErrorCode(ErrorCode.DECORATOR_COLLISION),
+            'Cannot apply @Component decorator more than once on the same class',
+          ],
+          [
+            ngErrorCode(ErrorCode.DECORATOR_COLLISION),
+            'Cannot combine @Directive and @Component decorators on the same class',
+          ],
+          [
+            ngErrorCode(ErrorCode.DECORATOR_COLLISION),
+            'Cannot combine @Pipe and @Directive decorators on the same class',
+          ],
+          [
+            ngErrorCode(ErrorCode.DECORATOR_COLLISION),
+            'Cannot combine @Component and @NgModule decorators on the same class',
+          ],
+          [
+            ngErrorCode(ErrorCode.DECORATOR_COLLISION),
+            'Cannot apply @Injectable decorator more than once on the same class',
+          ],
+          [
+            ngErrorCode(ErrorCode.DECORATOR_COLLISION),
+            'Cannot apply @Component decorator more than once on the same class',
+          ],
+        ]);
       });
 
       it('should leave decorators present on jit: true directives', () => {

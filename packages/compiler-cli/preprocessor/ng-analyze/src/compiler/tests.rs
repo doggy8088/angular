@@ -3406,6 +3406,84 @@ fn test_dynamic_host_listener_args_diagnostic_ng1010() {
 }
 
 #[test]
+fn test_host_decorator_delimiter_diagnostics_ng5001() {
+    let mut virtual_files = HashMap::new();
+    virtual_files.insert(
+        "/project/tsconfig.json".to_string(),
+        r#"{"files": ["app.directive.ts"]}"#.to_string(),
+    );
+    virtual_files.insert(
+        "/project/app.directive.ts".to_string(),
+        r#"
+            import { Directive, HostBinding, HostListener } from '@angular/core';
+
+            const BRACKETED = '[class.from-const]';
+
+            @Directive({ selector: '[appTest]' })
+            export class TestDirective {
+                @HostBinding('[class.active]') isActive = true;
+                @HostBinding('[]') emptyBinding = true;
+                @HostBinding(BRACKETED) fromConst = true;
+                @HostBinding() '[class.member-no-arg]' = true;
+                @HostListener('(click)') onClick() {}
+                @HostListener('()') onEmpty() {}
+                @HostListener('(click)', 123 as any) onBadArgs() {}
+                @HostListener() '(keydown)'() {}
+            }
+        "#
+        .to_string(),
+    );
+
+    for optimize in [false, true] {
+        let options = AnalyzerOptions {
+            tsconfig_path: Some("/project/tsconfig.json".to_string()),
+            optimize: Some(optimize),
+            virtual_files: Some(virtual_files.clone()),
+            ..Default::default()
+        };
+
+        let analyzer = Analyzer::new(options).unwrap();
+        let meta = analyzer
+            .get_metadata_for_file("/project/app.directive.ts".to_string())
+            .expect("app.directive.ts metadata");
+        let messages: Vec<(u32, &str)> = meta
+            .diagnostics
+            .iter()
+            .map(|d| (d.code, d.message_text.as_str()))
+            .collect();
+        assert_eq!(
+            messages,
+            vec![
+                (
+                    5001,
+                    "@HostBinding property name '[class.active]' cannot be wrapped in square brackets. Use 'class.active' instead."
+                ),
+                (
+                    5001,
+                    "@HostBinding property name '[]' cannot be wrapped in square brackets."
+                ),
+                (
+                    5001,
+                    "@HostBinding property name '[class.from-const]' cannot be wrapped in square brackets. Use 'class.from-const' instead."
+                ),
+                (
+                    5001,
+                    "@HostListener event name '(click)' cannot be wrapped in parentheses. Use 'click' instead."
+                ),
+                (
+                    5001,
+                    "@HostListener event name '()' cannot be wrapped in parentheses."
+                ),
+                (
+                    5001,
+                    "@HostListener event name '(click)' cannot be wrapped in parentheses. Use 'click' instead."
+                ),
+            ]
+        );
+    }
+}
+
+#[test]
 fn test_non_array_host_listener_args_diagnostic_ng1010() {
     // `@HostListener` rejects a second argument that is not a string array with `NG1010`:
     // https://github.com/angular/angular/blob/5b525f9/packages/compiler-cli/src/ngtsc/annotations/directive/src/shared.ts#L743-L754
@@ -4419,6 +4497,43 @@ fn test_workspace_name_without_use_host_flag_emits_relative_specifiers() {
     ] {
         assert_eq!(test_dir_import_specifier(options), "./dir");
     }
+}
+
+/// A `paths` import keeps a doubled separator in the path it resolves to under
+/// `preserveSymlinks`, and `lib/dir.ts` is not a root file, so that is the only spelling of its
+/// path the analyzer sees. ngtsc names the module after the file name TypeScript normalized, so
+/// the generated specifier does not repeat the separator.
+#[test]
+fn test_use_host_for_import_generation_collapses_repeated_separators() {
+    let mut virtual_files = cross_file_import_project("");
+    virtual_files.insert(
+        "/project/tsconfig.json".to_string(),
+        r#"{"compilerOptions": {"rootDirs": ["/project"], "paths": {"google3/*": ["./*"]},
+                "preserveSymlinks": true},
+            "angularCompilerOptions": {"workspaceName": "google3"},
+            "files": ["app.module.ts", "cmp.ts"]}"#
+            .to_string(),
+    );
+    let dir = virtual_files.remove("/project/dir.ts").unwrap();
+    virtual_files.insert("/project/lib/dir.ts".to_string(), dir);
+    virtual_files.insert(
+        "/project/app.module.ts".to_string(),
+        "import {NgModule} from '@angular/core';\n\
+         import {Cmp} from './cmp';\n\
+         import {TestDir} from 'google3/lib//dir';\n\
+         @NgModule({declarations: [Cmp, TestDir]})\n\
+         export class AppModule {}\n"
+            .to_string(),
+    );
+
+    let specifier = test_dir_import_specifier(AnalyzerOptions {
+        tsconfig_path: Some("/project/tsconfig.json".to_string()),
+        optimize: Some(true),
+        virtual_files: Some(virtual_files),
+        use_host_for_import_generation: Some(true),
+        ..Default::default()
+    });
+    assert_eq!(specifier, "google3/lib/dir");
 }
 
 #[test]
@@ -7089,8 +7204,104 @@ fn test_directive_metadata_shape_diagnostics() {
             export class ShouldNotCompile {}
             "#,
             1006,
-            "Two incompatible decorators on class",
+            "Cannot combine @Component and @Directive decorators on the same class",
             "@Component({ selector: 'test', template: 'test' })\n            @Directive({ selector: 'test' })\n            export class ShouldNotCompile {}",
+        ),
+        (
+            "/project/duplicate-component.ts",
+            r#"
+            import { Component } from '@angular/core';
+            @Component({ selector: 'first', template: '' })
+            @Component({ selector: 'second', template: '' })
+            export class DuplicateComponent {}
+            "#,
+            1006,
+            "Cannot apply @Component decorator more than once on the same class",
+            "@Component({ selector: 'first', template: '' })\n            @Component({ selector: 'second', template: '' })\n            export class DuplicateComponent {}",
+        ),
+        (
+            "/project/duplicate-directive.ts",
+            r#"
+            import { Directive } from '@angular/core';
+            @Directive({ selector: '[a]' })
+            @Directive({ selector: '[b]' })
+            export class DuplicateDirective {}
+            "#,
+            1006,
+            "Cannot apply @Directive decorator more than once on the same class",
+            "@Directive({ selector: '[a]' })\n            @Directive({ selector: '[b]' })\n            export class DuplicateDirective {}",
+        ),
+        (
+            "/project/duplicate-pipe.ts",
+            r#"
+            import { Pipe } from '@angular/core';
+            @Pipe({ name: 'a' })
+            @Pipe({ name: 'b' })
+            export class DuplicatePipe {}
+            "#,
+            1006,
+            "Cannot apply @Pipe decorator more than once on the same class",
+            "@Pipe({ name: 'a' })\n            @Pipe({ name: 'b' })\n            export class DuplicatePipe {}",
+        ),
+        (
+            "/project/duplicate-ngmodule.ts",
+            r#"
+            import { NgModule } from '@angular/core';
+            @NgModule({})
+            @NgModule({})
+            export class DuplicateModule {}
+            "#,
+            1006,
+            "Cannot apply @NgModule decorator more than once on the same class",
+            "@NgModule({})\n            @NgModule({})\n            export class DuplicateModule {}",
+        ),
+        (
+            "/project/duplicate-injectable.ts",
+            r#"
+            import { Injectable } from '@angular/core';
+            @Injectable({ providedIn: 'root' })
+            @Injectable()
+            export class DuplicateInjectable {}
+            "#,
+            1006,
+            "Cannot apply @Injectable decorator more than once on the same class",
+            "@Injectable({ providedIn: 'root' })\n            @Injectable()\n            export class DuplicateInjectable {}",
+        ),
+        (
+            "/project/duplicate-service.ts",
+            r#"
+            import { Service } from '@angular/core';
+            @Service()
+            @Service()
+            export class DuplicateService {}
+            "#,
+            1006,
+            "Cannot apply @Service decorator more than once on the same class",
+            "@Service()\n            @Service()\n            export class DuplicateService {}",
+        ),
+        (
+            "/project/duplicate-uncalled-and-called-component.ts",
+            r#"
+            import { Component } from '@angular/core';
+            @Component
+            @Component({ selector: 'second', template: '' })
+            export class UncalledAndCalledComponent {}
+            "#,
+            1006,
+            "Cannot apply @Component decorator more than once on the same class",
+            "@Component\n            @Component({ selector: 'second', template: '' })\n            export class UncalledAndCalledComponent {}",
+        ),
+        (
+            "/project/duplicate-uncalled-component.ts",
+            r#"
+            import { Component } from '@angular/core';
+            @Component
+            @Component
+            export class TwoUncalledComponents {}
+            "#,
+            1006,
+            "Cannot apply @Component decorator more than once on the same class",
+            "@Component\n            @Component\n            export class TwoUncalledComponents {}",
         ),
         (
             "/project/service-collision.ts",
@@ -7101,8 +7312,20 @@ fn test_directive_metadata_shape_diagnostics() {
             export class TestService {}
             "#,
             1006,
-            "Cannot apply more than one Angular decorator on an @Service class.",
+            "Cannot combine @Service and @Pipe decorators on the same class",
             "@Pipe({ name: 'foo' })",
+        ),
+        (
+            "/project/injectable-service-collision.ts",
+            r#"
+            import { Injectable, Service } from '@angular/core';
+            @Injectable()
+            @Service()
+            export class TestInjectableService {}
+            "#,
+            1006,
+            "Cannot combine @Injectable and @Service decorators on the same class",
+            "@Injectable()",
         ),
         (
             "/project/service-ctor.ts",
@@ -10270,6 +10493,7 @@ fn test_batching_host_analyzer_matches_default_fs_host_wire_output() {
             resolve,
             resolve_resource,
             load,
+            ..Default::default()
         }
     });
 
@@ -11931,6 +12155,7 @@ fn test_batching_host_resources_virtual_ids_missing_recovery_and_async_read() {
                 resolve,
                 resolve_resource,
                 load,
+                ..Default::default()
             }
         }
     };
@@ -12188,6 +12413,7 @@ fn test_batching_host_linked_virtual_stylesheet_overlay_without_id_kind() {
             resolve,
             resolve_resource,
             load,
+            ..Default::default()
         }
     };
 
@@ -12340,6 +12566,7 @@ export class H7Shared {}
             resolve,
             resolve_resource,
             load,
+            ..Default::default()
         }
     };
 

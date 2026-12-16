@@ -147,10 +147,7 @@ HELPFUL: 這是最小範例，但用 schema 做驗證可以非常強大。
   "name": "@example/copy-file",
   "version": "1.0.0",
   "description": "Builder for copying files",
-  "builders": "builders.json",
-  "dependencies": {
-    "@angular/build": "^21.2.0"
-  }
+  "builders": "builders.json"
 }
 ```
 
@@ -230,10 +227,11 @@ project:target[:configuration]
 ## 建置建置器 {#building-the-builder}
 
 `builders.json` 中的 `implementation` 指向 `./dist/my-builder.js`，所以 TypeScript 原始碼必須先編譯成 JavaScript，建置器才能執行。
-將 `typescript` 與 `@types/node` 安裝為建置器的開發依賴。
+將建置器所匯入的 `@angular-devkit/architect` 與 `@angular-devkit/core` 安裝為建置器的依賴，並將 `typescript` 與 `@types/node` 安裝為開發依賴。
 
 ```shell
 
+npm install @angular-devkit/architect @angular-devkit/core
 npm install --save-dev typescript @types/node
 
 ```

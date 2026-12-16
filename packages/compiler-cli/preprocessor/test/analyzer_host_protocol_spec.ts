@@ -15,6 +15,7 @@ import {
   createAnalyzer,
   createAnalyzerWithInfo,
   FileUpdateType,
+  HOST_ERROR_CODE,
   HybridCompiler,
   type AnalyzerHost,
   type LoadRequest,
@@ -25,7 +26,11 @@ import {
   type WasmHostFs,
   type WasmInner,
 } from '../api.js';
-import {resolveFixtureNodeModules, resolveWasmBinding} from './utils.js';
+import {
+  resolveFixtureNodeModules,
+  resolveHostOnlyWasmBinding,
+  resolveWasmBinding,
+} from './utils.js';
 
 function inferModuleFormat(filePath: string): ModuleFormat | undefined {
   if (filePath.endsWith('.d.ts') || filePath.endsWith('.d.mts') || filePath.endsWith('.d.cts')) {
@@ -174,6 +179,32 @@ function createTsTestHost(
 
   return {host, observedBatches};
 }
+
+/** A WebAssembly build of the engine that can serve an {@link AnalyzerHost}. */
+interface HostCapableBuild {
+  name: string;
+  /** Resolves the build's wasm-bindgen glue module. */
+  resolveBinding: () => string;
+  /** How the build's constructor rejects a `WasmHostFs` passed alongside a host. */
+  hostFsRejection: string;
+}
+
+/**
+ * Every {@link AnalyzerHost} spec runs against each of these builds, so the host-only build is
+ * held to the same behavior as the default one.
+ */
+const HOST_CAPABLE_BUILDS: readonly HostCapableBuild[] = [
+  {
+    name: 'default build',
+    resolveBinding: resolveWasmBinding,
+    hostFsRejection: 'host_fs cannot be combined with BatchingHost',
+  },
+  {
+    name: 'host-only build',
+    resolveBinding: resolveHostOnlyWasmBinding,
+    hostFsRejection: 'host_fs is not supported in host-only WebAssembly builds',
+  },
+];
 
 describe('LoadAnalyzerOptions.host validation and backend selection', () => {
   const dummyHost: AnalyzerHost = {
@@ -325,7 +356,27 @@ describe('LoadAnalyzerOptions.host validation and backend selection', () => {
   });
 });
 
-describe('AnalyzerHost end-to-end compilation and parity', () => {
+function defineAnalyzerHostSpecs(build: HostCapableBuild): void {
+  it('loads the requested build instead of falling back to another candidate', async () => {
+    // The loader moves on to its remaining candidates when a binding fails to load, which would
+    // let every spec below pass against a different build than the one it names.
+    const binding = build.resolveBinding();
+    const loaded = await createAnalyzerWithInfo({
+      host: {
+        resolve: async (reqs) => reqs.map(() => null),
+        load: async (reqs) => reqs.map(() => null),
+      },
+      wasmBinding: binding,
+      entryPoints: [],
+    });
+    try {
+      expect(loaded.backend).toBe('wasm');
+      expect(loaded.resolvedFrom).toBe(binding);
+    } finally {
+      loaded.analyzer.close();
+    }
+  });
+
   it('produces byte-identical emitted JS to DefaultFsHost across NgModules, standalone components, and external .d.ts libraries', async () => {
     const rawFiles: Record<string, string> = {
       '/parity/app.module.ts': `import {NgModule} from '@angular/core';
@@ -386,11 +437,11 @@ export declare class ExtBadgeDir {
 
     const entryPoints = ['/parity/app.module.ts', '/parity/page.component.ts'];
     const nodeModulesPath = resolveFixtureNodeModules();
-    const wasmBinding = resolveWasmBinding();
 
+    // The reference is always the default build, the only one with a `DefaultFsHost`.
     const defaultAnalyzer = await createAnalyzer({
       backend: 'wasm',
-      wasmBinding,
+      wasmBinding: resolveWasmBinding(),
       entryPoints,
       virtualFiles: rawFiles,
       optimize: true,
@@ -402,7 +453,7 @@ export declare class ExtBadgeDir {
     );
     const hostAnalyzer = await createAnalyzer({
       host,
-      wasmBinding,
+      wasmBinding: build.resolveBinding(),
       entryPoints,
       optimize: true,
     });
@@ -501,7 +552,7 @@ export class ChildCmp {}
 
     const analyzer = await createAnalyzer({
       host,
-      wasmBinding: resolveWasmBinding(),
+      wasmBinding: build.resolveBinding(),
       entryPoints: [{id: appId, idKind: 'virtual'}],
       optimize: true,
     });
@@ -562,7 +613,7 @@ export class ProtoApp {}
 
     const analyzer = await createAnalyzer({
       host,
-      wasmBinding: resolveWasmBinding(),
+      wasmBinding: build.resolveBinding(),
       entryPoints: ['/proto/app.ts'],
       optimize: true,
     });
@@ -574,9 +625,13 @@ export class ProtoApp {}
         return meta?.classes[0]?.component?.resolvedDeclarations?.map((d) => d.name) ?? [];
       };
 
-      // The engine reports nothing for an unresolved import, whether the host returned `null`
-      // or an `{error}` slot, so both directives are simply missing from the component's scope.
+      // A `{error}` resolve slot surfaces `HOST_ERROR_CODE` while `null` stays silent; both
+      // unresolved directives are omitted from the component's scope until created.
       await compiler.compile();
+      const beforeDiags = compiler.getDiagnostics();
+      expect(beforeDiags.length).toBe(1);
+      expect(beforeDiags[0].code).toBe(HOST_ERROR_CODE);
+      expect(beforeDiags[0].messageText).toContain('Bundler plugin failed to resolve ./broken');
       const before = await declarationNames();
       expect(before).not.toContain('BrokenDir');
       expect(before).not.toContain('LateDir');
@@ -657,7 +712,7 @@ export class DepDir {}
 
     const analyzer = await createAnalyzer({
       host,
-      wasmBinding: resolveWasmBinding(),
+      wasmBinding: build.resolveBinding(),
       entryPoints: ['/proto/app.ts'],
       optimize: true,
     });
@@ -738,7 +793,7 @@ export class VirtSwitchedCmp {}
 
     const analyzer = await createAnalyzer({
       host,
-      wasmBinding: resolveWasmBinding(),
+      wasmBinding: build.resolveBinding(),
       entryPoints: [siblingPath, {id: appId, idKind: 'virtual'}],
       optimize: true,
     });
@@ -820,7 +875,7 @@ export class OtherCmp {}
 
     const analyzer = await createAnalyzer({
       host,
-      wasmBinding: resolveWasmBinding(),
+      wasmBinding: build.resolveBinding(),
       entryPoints: ['/early/fast.ts', '/early/slow.ts'],
       optimize: false,
     });
@@ -892,7 +947,7 @@ export class ExtApp {}
 
     const analyzer = await createAnalyzer({
       host,
-      wasmBinding: resolveWasmBinding(),
+      wasmBinding: build.resolveBinding(),
       entryPoints: ['/ext/app.ts'],
       optimize: true,
     });
@@ -917,7 +972,7 @@ export class ExtApp {}
   });
 
   it('compiles mixed-format apps (ts, tsx, jsx, js, virtual dts, custom .ng) with zero WasmHostFs calls', async () => {
-    const wasmSpec = resolveWasmBinding();
+    const wasmSpec = build.resolveBinding();
     const req = createRequire(import.meta.url);
     const wasmMod = req(wasmSpec) as {
       WasmAnalyzer: new (
@@ -1084,11 +1139,11 @@ export declare class VirtDtsDir {
       },
     };
 
-    // BatchingHost refuses to attach a WasmHostFs bridge (`NoopFs` is wired unconditionally), and
+    // A host-backed engine refuses a WasmHostFs bridge (it has no filesystem to bridge), and
     // `createAnalyzer({host})` cannot take a `hostFs` either, which is what guarantees the compile
     // below never touches a host filesystem.
     expect(() => new wasmMod.WasmAnalyzer(JSON.stringify({}), spyHostFs, true)).toThrowMatching(
-      (err: unknown) => String(err).includes('host_fs cannot be combined with BatchingHost'),
+      (err: unknown) => String(err).includes(build.hostFsRejection),
     );
     expect(wasmFsCalls).toEqual([]);
 
@@ -1161,7 +1216,7 @@ export class XCmp {}
 
     const analyzer = await createAnalyzer({
       host,
-      wasmBinding: resolveWasmBinding(),
+      wasmBinding: build.resolveBinding(),
       entryPoints: [stdFallbackId],
       optimize: true,
     });
@@ -1260,7 +1315,7 @@ export class DynamicItem {}
 
     const analyzer = await createAnalyzer({
       host,
-      wasmBinding: resolveWasmBinding(),
+      wasmBinding: build.resolveBinding(),
       entryPoints: [appPath, otherPath],
       optimize: true,
     });
@@ -1405,7 +1460,7 @@ export class H7App {}
 
     const analyzer = await createAnalyzer({
       host,
-      wasmBinding: resolveWasmBinding(),
+      wasmBinding: build.resolveBinding(),
       entryPoints: [appPath],
       optimize: true,
     });
@@ -1520,7 +1575,7 @@ export class H7Fb {}
 
     const analyzer = await createAnalyzer({
       host,
-      wasmBinding: resolveWasmBinding(),
+      wasmBinding: build.resolveBinding(),
       entryPoints: [appPath],
       optimize: true,
     });
@@ -1590,7 +1645,7 @@ export class H7LinkRec {}
 
       const analyzer = await createAnalyzer({
         host,
-        wasmBinding: resolveWasmBinding(),
+        wasmBinding: build.resolveBinding(),
         entryPoints: [appPath],
         optimize,
       });
@@ -1648,5 +1703,669 @@ export class H7LinkRec {}
         analyzer.close();
       }
     });
+
+    it(`reports HOST_ERROR_CODE for host resolve, load, missing format, resource, and link failures and recovers (optimize=${optimize})`, async () => {
+      const appPath = '/h8e2e/app.ts';
+      const entryErrPath = '/h8e2e/broken-entry.ts';
+      const extDtsPath = '/h8e2e/nm/ext-lib/index.d.ts';
+      const depPath = '/h8e2e/dep.ts';
+      const tplPath = '/h8e2e/app.html';
+      const styleErrPath = '/h8e2e/err.css';
+      const linkErrPath = '/h8e2e/link-err.css';
+      const virtNoFmtId = 'virtual:h8-no-fmt';
+
+      const appSource = `
+import {Component} from '@angular/core';
+import {DepVal} from './dep';
+import {ExtDir} from '@pkg/ext-lib';
+import {VirtVal} from 'virtual:h8-no-fmt';
+
+@Component({
+  selector: 'h8-e2e',
+  templateUrl: './app.html',
+  styleUrls: ['./err.css', './missing.css'],
+  imports: [ExtDir],
+})
+export class H8App {
+  v = DepVal + VirtVal;
+}
+`;
+
+      let failDepResolve = true;
+      let failEntryLoad = true;
+      let failExtDtsLoad = true;
+      let omitVirtFormat = true;
+      let failTemplateResolve = true;
+      let failStyleLoad = true;
+      let failLinkLoad = true;
+      let missingStyleExists = false;
+
+      const {host: tsFallbackHost} = createTsTestHost(
+        new Map([[appPath, appSource]]),
+        resolveFixtureNodeModules(),
+      );
+
+      const host: AnalyzerHost = {
+        async resolve(reqs) {
+          const fallback = await tsFallbackHost.resolve(reqs);
+          return reqs.map((req, idx) => {
+            if (req.specifier === './dep') {
+              return failDepResolve
+                ? {error: 'dep resolve boom'}
+                : {id: depPath, idKind: 'path', external: false, format: 'ts'};
+            }
+            if (req.specifier === '@pkg/ext-lib') {
+              return {id: extDtsPath, idKind: 'path', external: true, format: 'dts'};
+            }
+            if (req.specifier === virtNoFmtId) {
+              return {id: virtNoFmtId, idKind: 'virtual', external: false};
+            }
+            return fallback[idx] ?? null;
+          });
+        },
+        async resolveResource(reqs) {
+          return reqs.map((req) => {
+            if (req.url === './app.html') {
+              return failTemplateResolve
+                ? {error: 'template resolve boom'}
+                : {id: tplPath, idKind: 'path'};
+            }
+            if (req.url === './err.css') {
+              return {id: styleErrPath, idKind: 'path'};
+            }
+            if (req.url === './link-err.css') {
+              return {id: linkErrPath, idKind: 'path'};
+            }
+            if (req.url === './missing.css') {
+              return missingStyleExists ? {id: '/h8e2e/missing.css', idKind: 'path'} : null;
+            }
+            return null;
+          });
+        },
+        async load(reqs) {
+          const fallback = await tsFallbackHost.load(reqs);
+          return reqs.map((req, idx) => {
+            if (req.id === entryErrPath) {
+              return failEntryLoad
+                ? {error: 'entry load boom'}
+                : {code: 'export const OK = 1;\n', format: 'ts'};
+            }
+            if (req.id === depPath) {
+              return {code: 'export const DepVal = 1;\n', format: 'ts'};
+            }
+            if (req.id === extDtsPath) {
+              return failExtDtsLoad
+                ? {error: 'ext dts load boom'}
+                : {
+                    code: `import * as i0 from '@angular/core';
+export declare class ExtDir {
+  static ɵdir: i0.ɵɵDirectiveDeclaration<ExtDir, '[extDir]', never, {}, {}, never, never, true, never>;
+}
+`,
+                    format: 'dts',
+                  };
+            }
+            if (req.id === virtNoFmtId) {
+              return omitVirtFormat
+                ? {code: 'export const VirtVal = 2;\n'}
+                : {code: 'export const VirtVal = 2;\n', format: 'ts'};
+            }
+            if (req.id === tplPath) {
+              return {code: '<link rel="stylesheet" href="./link-err.css"><p extDir>hi</p>'};
+            }
+            if (req.id === styleErrPath) {
+              return failStyleLoad ? {error: 'style load boom'} : {code: 'p { color: red; }'};
+            }
+            if (req.id === linkErrPath) {
+              return failLinkLoad ? {error: 'link load boom'} : {code: 'p { color: green; }'};
+            }
+            if (req.id === '/h8e2e/missing.css') {
+              return missingStyleExists ? {code: 'p { margin: 0; }'} : null;
+            }
+            return fallback[idx] ?? null;
+          });
+        },
+      };
+
+      const analyzer = await createAnalyzer({
+        host,
+        wasmBinding: resolveWasmBinding(),
+        entryPoints: [appPath, entryErrPath],
+        optimize,
+      });
+
+      try {
+        const compiler = new HybridCompiler(analyzer, {
+          optimize,
+          incremental: true,
+          rootDir: '/h8e2e',
+        });
+
+        // Build 1: failing entry, resolve error, missing virtual format, template resolve error,
+        // style load error, missing style (NG2008), and (in optimize mode) external dts load error.
+        const out1 = await compiler.compile();
+        expect(out1.has(entryErrPath)).toBe(false);
+        const diags1 = compiler.getDiagnostics();
+        const hostDiags1 = diags1.filter((d) => d.code === HOST_ERROR_CODE);
+        const ng2008Diags1 = diags1.filter((d) => d.code === 2008);
+
+        expect(
+          hostDiags1.some(
+            (d) =>
+              d.filePath === entryErrPath &&
+              d.span === undefined &&
+              d.messageText.includes('entry load boom'),
+          ),
+        ).toBe(true);
+        expect(
+          hostDiags1.some(
+            (d) =>
+              d.filePath === appPath &&
+              d.span !== undefined &&
+              appSource.slice(d.span.start, d.span.end) === "'./dep'" &&
+              d.messageText.includes('dep resolve boom'),
+          ),
+        ).toBe(true);
+        expect(
+          hostDiags1.some(
+            (d) =>
+              d.filePath === appPath &&
+              d.span !== undefined &&
+              appSource.slice(d.span.start, d.span.end) === "'virtual:h8-no-fmt'" &&
+              d.messageText.includes('module format is required'),
+          ),
+        ).toBe(true);
+        expect(
+          hostDiags1.some(
+            (d) =>
+              d.filePath === appPath &&
+              d.span !== undefined &&
+              d.messageText.includes('template resolve boom'),
+          ),
+        ).toBe(true);
+        expect(
+          hostDiags1.some(
+            (d) =>
+              d.filePath === appPath &&
+              d.span !== undefined &&
+              d.messageText.includes('style load boom'),
+          ),
+        ).toBe(true);
+        if (optimize) {
+          expect(
+            hostDiags1.some(
+              (d) =>
+                d.filePath === appPath &&
+                d.span !== undefined &&
+                appSource.slice(d.span.start, d.span.end) === "'@pkg/ext-lib'" &&
+                d.messageText.includes('ext dts load boom'),
+            ),
+          ).toBe(true);
+        }
+        expect(ng2008Diags1.length).toBe(1);
+        expect(ng2008Diags1[0].messageText).toContain('./missing.css');
+
+        // Build 2: fix templateUrl so <link rel="stylesheet" href="./link-err.css"> runs and fails
+        // with HOST_ERROR_CODE instead of NG2008.
+        failTemplateResolve = false;
+        await compiler.invalidateFiles([
+          {filePath: tplPath, updateType: FileUpdateType.Created, idKind: 'path'},
+        ]);
+        await compiler.compile();
+        const diags2 = compiler.getDiagnostics();
+        expect(
+          diags2.some(
+            (d) =>
+              d.code === HOST_ERROR_CODE &&
+              d.filePath === appPath &&
+              d.messageText.includes('link load boom'),
+          ),
+        ).toBe(true);
+        expect(diags2.filter((d) => d.code === 2008).length).toBe(1);
+
+        // Build 3: fix all remaining host errors and verify clean recovery.
+        failDepResolve = false;
+        failEntryLoad = false;
+        failExtDtsLoad = false;
+        omitVirtFormat = false;
+        failStyleLoad = false;
+        failLinkLoad = false;
+        missingStyleExists = true;
+        await compiler.invalidateFiles([
+          {filePath: entryErrPath, updateType: FileUpdateType.Changed, idKind: 'path'},
+          {filePath: extDtsPath, updateType: FileUpdateType.Changed, idKind: 'path'},
+          {filePath: virtNoFmtId, updateType: FileUpdateType.Changed, idKind: 'virtual'},
+          {filePath: styleErrPath, updateType: FileUpdateType.Changed, idKind: 'path'},
+          {filePath: linkErrPath, updateType: FileUpdateType.Changed, idKind: 'path'},
+          {filePath: '/h8e2e/missing.css', updateType: FileUpdateType.Created, idKind: 'path'},
+        ]);
+        const out3 = await compiler.compile();
+        expect(compiler.getDiagnostics()).toEqual([]);
+        expect(out3.has(entryErrPath)).toBe(true);
+        const appJs = out3.get(appPath)!.magicString.toString();
+        expect(appJs).toContain('color: green');
+        expect(appJs).toContain('color: red');
+      } finally {
+        analyzer.close();
+      }
+    });
+
+    it(`turns a rejected host batch into HOST_ERROR_CODE diagnostics and recovers on retry (optimize=${optimize})`, async () => {
+      const appPath = '/h8throw/app.ts';
+      const appSource = `
+import {Component} from '@angular/core';
+import {Helper} from './helper';
+
+@Component({selector: 'h8-throw', template: '<p>ok</p>'})
+export class H8Throw {
+  h = Helper;
+}
+`;
+      let throwResolve = true;
+      const {host: tsFallbackHost} = createTsTestHost(
+        new Map([
+          [appPath, appSource],
+          ['/h8throw/helper.ts', 'export const Helper = 1;\n'],
+        ]),
+        resolveFixtureNodeModules(),
+      );
+
+      const host: AnalyzerHost = {
+        async resolve(reqs) {
+          if (throwResolve) {
+            throw new Error('batch resolve crashed');
+          }
+          return tsFallbackHost.resolve(reqs);
+        },
+        load: (reqs) => tsFallbackHost.load(reqs),
+      };
+
+      const analyzer = await createAnalyzer({
+        host,
+        wasmBinding: resolveWasmBinding(),
+        entryPoints: [appPath],
+        optimize,
+      });
+
+      try {
+        const compiler = new HybridCompiler(analyzer, {
+          optimize,
+          incremental: true,
+          rootDir: '/h8throw',
+        });
+
+        await compiler.compile();
+        const diags1 = compiler.getDiagnostics();
+        const hostDiags = diags1.filter((d) => d.code === HOST_ERROR_CODE);
+        expect(hostDiags.length).toBeGreaterThanOrEqual(1);
+        expect(hostDiags.every((d) => d.messageText.includes('batch resolve crashed'))).toBe(true);
+
+        throwResolve = false;
+        await compiler.clearResolutionCache();
+        await compiler.compile();
+        expect(compiler.getDiagnostics()).toEqual([]);
+      } finally {
+        analyzer.close();
+      }
+    });
+
+    it(`surfaces non-entrypoint local .ts dep load errors, clears incremental state on rebuild load failure, and recovers (optimize=${optimize})`, async () => {
+      const appPath = '/h8dep/app.ts';
+      const depPath = '/h8dep/dep.ts';
+      const appSource = `
+import {Component} from '@angular/core';
+import {DepVal} from './dep';
+
+@Component({
+  selector: 'h8-dep-app',
+  template: '<p>hi</p>',
+})
+export class H8DepApp {
+  v = DepVal;
+}
+`;
+      let failDepLoad = true;
+      let failAppLoad = false;
+
+      const {host: tsFallbackHost} = createTsTestHost(
+        new Map([[appPath, appSource]]),
+        resolveFixtureNodeModules(),
+      );
+
+      const host: AnalyzerHost = {
+        async resolve(reqs) {
+          const fallback = await tsFallbackHost.resolve(reqs);
+          return reqs.map((req, idx) => {
+            if (req.specifier === './dep') {
+              return {id: depPath, idKind: 'path', external: false, format: 'ts'};
+            }
+            return fallback[idx] ?? null;
+          });
+        },
+        async load(reqs) {
+          const fallback = await tsFallbackHost.load(reqs);
+          return reqs.map((req, idx) => {
+            if (req.id === depPath) {
+              return failDepLoad
+                ? {error: 'dep load boom'}
+                : {code: 'export const DepVal = 1;\n', format: 'ts'};
+            }
+            if (req.id === appPath) {
+              return failAppLoad ? {error: 'app load boom'} : {code: appSource, format: 'ts'};
+            }
+            return fallback[idx] ?? null;
+          });
+        },
+      };
+
+      const analyzer = await createAnalyzer({
+        host,
+        wasmBinding: resolveWasmBinding(),
+        entryPoints: [appPath],
+        optimize,
+      });
+
+      try {
+        const compiler = new HybridCompiler(analyzer, {
+          optimize,
+          incremental: true,
+          rootDir: '/h8dep',
+        });
+
+        // Build 1: non-entrypoint local .ts dep fails to load -> diagnostic on depPath only,
+        // depPath skipped from emit, appPath compiles cleanly.
+        const out1 = await compiler.compile();
+        expect(out1.has(appPath)).toBe(true);
+        expect(out1.has(depPath)).toBe(false);
+        const diags1 = compiler.getDiagnostics();
+        expect(diags1.length).toBe(1);
+        expect(diags1[0].code).toBe(HOST_ERROR_CODE);
+        expect(diags1[0].filePath).toBe(depPath);
+        expect(diags1[0].span).toBeUndefined();
+        expect(diags1[0].messageText).toContain('dep load boom');
+        compiler.recordSuccessfulEmit(out1.keys());
+
+        // Build 2: depPath recovers -> both appPath and depPath compile cleanly.
+        failDepLoad = false;
+        await compiler.invalidateFiles([
+          {filePath: depPath, updateType: FileUpdateType.Changed, idKind: 'path'},
+        ]);
+        const out2 = await compiler.compile();
+        expect(compiler.getDiagnostics()).toEqual([]);
+        expect(out2.has(appPath)).toBe(true);
+        expect(out2.has(depPath)).toBe(true);
+        compiler.recordSuccessfulEmit(out2.keys());
+
+        // Build 3: previously compiled appPath now fails to load -> omitted from emit,
+        // HOST_ERROR_CODE reported, and its incremental baseline semantics are cleared.
+        failAppLoad = true;
+        await compiler.invalidateFiles([
+          {filePath: appPath, updateType: FileUpdateType.Changed, idKind: 'path'},
+        ]);
+        const out3 = await compiler.compile();
+        expect(out3.has(appPath)).toBe(false);
+        const diags3 = compiler.getDiagnostics();
+        expect(diags3.length).toBe(1);
+        expect(diags3[0].code).toBe(HOST_ERROR_CODE);
+        expect(diags3[0].filePath).toBe(appPath);
+        expect(diags3[0].span).toBeUndefined();
+        expect(diags3[0].messageText).toContain('app load boom');
+        compiler.recordSuccessfulEmit(out3.keys());
+
+        // Invalidating depPath while appPath is in a failed-load state must not mark appPath for
+        // re-emit based on stale pre-failure dependencies.
+        await compiler.invalidateFiles([
+          {filePath: depPath, updateType: FileUpdateType.Changed, idKind: 'path'},
+        ]);
+        expect(compiler.createEmitFilter()(appPath)).toBe(false);
+
+        // Build 4: appPath recovers to its original content -> both files compile cleanly and
+        // appPath is marked for re-emit.
+        failAppLoad = false;
+        await compiler.invalidateFiles([
+          {filePath: appPath, updateType: FileUpdateType.Changed, idKind: 'path'},
+        ]);
+        const out4 = await compiler.compile();
+        expect(compiler.getDiagnostics()).toEqual([]);
+        expect(out4.has(appPath)).toBe(true);
+        expect(out4.has(depPath)).toBe(true);
+        expect(compiler.createEmitFilter()(appPath)).toBe(true);
+      } finally {
+        analyzer.close();
+      }
+    });
+
+    it(`reports HOST_ERROR_CODE for <link> resolveResource and empty-string errors, skips empty externalRuntimeStyles, and recovers (optimize=${optimize})`, async () => {
+      const appPath = '/h8link/app.ts';
+      const resolveErrCss = '/h8link/resolve-err.css';
+      const emptyErrCss = '/h8link/empty-err.css';
+      const decErrCss = '/h8link/dec-err.css';
+      const appSource = `
+import {Component} from '@angular/core';
+
+@Component({
+  selector: 'h8-link-err',
+  template: '<link rel="stylesheet" href="./resolve-err.css"><link rel="stylesheet" href="./empty-err.css"><p>ok</p>',
+  styleUrls: ['./dec-err.css'],
+})
+export class H8LinkErr {}
+`;
+      let failAll = true;
+
+      const {host: tsFallbackHost} = createTsTestHost(
+        new Map([[appPath, appSource]]),
+        resolveFixtureNodeModules(),
+      );
+
+      const host: AnalyzerHost = {
+        resolve: (reqs) => tsFallbackHost.resolve(reqs),
+        async resolveResource(reqs) {
+          return reqs.map((req) => {
+            if (req.url === './resolve-err.css') {
+              return failAll ? {error: 'link resolve boom'} : {id: resolveErrCss, idKind: 'path'};
+            }
+            if (req.url === './empty-err.css') {
+              return {id: emptyErrCss, idKind: 'path'};
+            }
+            if (req.url === './dec-err.css') {
+              return failAll
+                ? {error: 'decorator style resolve boom'}
+                : {id: decErrCss, idKind: 'path'};
+            }
+            return null;
+          });
+        },
+        async load(reqs) {
+          const fallback = await tsFallbackHost.load(reqs);
+          return reqs.map((req, idx) => {
+            if (req.id === resolveErrCss) {
+              return {code: '.resolved { color: blue; }'};
+            }
+            if (req.id === emptyErrCss) {
+              return failAll ? {error: ''} : {code: '.empty { color: orange; }'};
+            }
+            if (req.id === decErrCss) {
+              return {code: '.dec { color: purple; }'};
+            }
+            return fallback[idx] ?? null;
+          });
+        },
+      };
+
+      const analyzer = await createAnalyzer({
+        host,
+        wasmBinding: resolveWasmBinding(),
+        entryPoints: [appPath],
+        optimize,
+      });
+
+      try {
+        // Under externalRuntimeStyles, resolved stylesheet links are still emitted (matching
+        // ngtsc, which resolves them without loading), while unresolved stylesheets are omitted
+        // without emitting empty URLs.
+        const extCompiler = new HybridCompiler(analyzer, {
+          optimize,
+          externalRuntimeStyles: true,
+          incremental: false,
+          rootDir: '/h8link',
+        });
+        const extOut = await extCompiler.compile();
+        const extJs = extOut.get(appPath)!.magicString.toString();
+        expect(extJs).toMatch(
+          /ɵɵExternalStylesFeature\(\s*\[\s*['"]\/h8link\/empty-err\.css['"]\s*\]\s*\)/,
+        );
+        expect(extCompiler.getDiagnostics().filter((d) => d.code === 2008)).toEqual([]);
+        expect(extCompiler.getDiagnostics().filter((d) => d.code === HOST_ERROR_CODE).length).toBe(
+          2,
+        );
+
+        // Normal mode reports resolve, empty-string load, and decorator resolve host errors
+        // without NG2008, and recovers cleanly on incremental rebuild.
+        const compiler = new HybridCompiler(analyzer, {
+          optimize,
+          incremental: true,
+          rootDir: '/h8link',
+        });
+        await compiler.compile();
+        const diags1 = compiler.getDiagnostics();
+        expect(diags1.filter((d) => d.code === 2008)).toEqual([]);
+        const hostDiags1 = diags1.filter((d) => d.code === HOST_ERROR_CODE);
+        expect(hostDiags1.length).toBe(3);
+        expect(
+          hostDiags1.some(
+            (d) =>
+              d.messageText ===
+              "Failed to resolve stylesheet './resolve-err.css': link resolve boom",
+          ),
+        ).toBe(true);
+        expect(
+          hostDiags1.some((d) => d.messageText === "Failed to load stylesheet './empty-err.css': "),
+        ).toBe(true);
+        expect(
+          hostDiags1.some(
+            (d) =>
+              d.messageText ===
+              "Failed to resolve stylesheet './dec-err.css': decorator style resolve boom",
+          ),
+        ).toBe(true);
+
+        failAll = false;
+        await compiler.invalidateFiles([
+          {filePath: decErrCss, updateType: FileUpdateType.Created, idKind: 'path'},
+          {filePath: emptyErrCss, updateType: FileUpdateType.Changed, idKind: 'path'},
+        ]);
+        const out2 = await compiler.compile();
+        expect(compiler.getDiagnostics()).toEqual([]);
+        const js2 = out2.get(appPath)!.magicString.toString();
+        expect(js2).toContain('.resolved');
+        expect(js2).toContain('.empty');
+        expect(js2).toContain('.dec');
+      } finally {
+        analyzer.close();
+      }
+    });
   }
+}
+
+for (const build of HOST_CAPABLE_BUILDS) {
+  describe(`AnalyzerHost end-to-end compilation and parity (${build.name})`, () => {
+    defineAnalyzerHostSpecs(build);
+  });
+}
+
+describe('host-only WebAssembly build (without default-fs-host)', () => {
+  it('reports whether the build has a filesystem host through supports_default_fs_host', () => {
+    const req = createRequire(import.meta.url);
+    const supportsDefaultFsHost = (binding: string): boolean =>
+      (req(binding) as {supports_default_fs_host: () => boolean}).supports_default_fs_host();
+
+    expect(supportsDefaultFsHost(resolveWasmBinding())).toBe(true);
+    expect(supportsDefaultFsHost(resolveHostOnlyWasmBinding())).toBe(false);
+  });
+
+  it('is skipped by the loader without a host, before an engine instance is constructed', async () => {
+    // Stands in for a host-only build, counting the engine instances the loader constructs.
+    const req = createRequire(import.meta.url);
+    const dir = fsSync.mkdtempSync(
+      path.join(process.env['TEST_TMPDIR'] || os.tmpdir(), 'ngp-host-only-wasm-'),
+    );
+    const hostOnlyBinding = path.join(dir, 'ng_analyze_wasm_host_only.cjs');
+    fsSync.writeFileSync(
+      hostOnlyBinding,
+      [
+        'exports.probed = 0;',
+        'exports.constructed = 0;',
+        'exports.supports_default_fs_host = () => {',
+        '  exports.probed++;',
+        '  return false;',
+        '};',
+        'exports.WasmAnalyzer = class {',
+        '  constructor() {',
+        '    exports.constructed++;',
+        '  }',
+        '  free() {}',
+        '  pump() {}',
+        '  analyze() {',
+        '    return 1;',
+        '  }',
+        '};',
+      ].join('\n'),
+    );
+
+    try {
+      // The loader goes on to its remaining candidates, so whether an engine loads at all depends
+      // on the environment. If one does, it is not the host-only build.
+      let caughtError: Error | null = null;
+      const loadedFrom = await createAnalyzerWithInfo({
+        backend: 'wasm',
+        wasmBinding: hostOnlyBinding,
+        entryPoints: [],
+        hostFs: null,
+      }).then(
+        (loaded) => {
+          loaded.analyzer.close();
+          return loaded.resolvedFrom;
+        },
+        (err: Error) => {
+          caughtError = err;
+          return null;
+        },
+      );
+
+      expect(loadedFrom).not.toBe(hostOnlyBinding);
+      expect(req(hostOnlyBinding).probed).toBe(1);
+      expect(req(hostOnlyBinding).constructed).toBe(0);
+      if (caughtError !== null) {
+        expect((caughtError as Error).message).toContain('is a host-only engine build');
+      }
+    } finally {
+      delete req.cache[hostOnlyBinding];
+      fsSync.rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+  it('rejects host_fs and non-host construction with a clear error', () => {
+    const req = createRequire(import.meta.url);
+    const mod = req(resolveHostOnlyWasmBinding()) as {
+      WasmAnalyzer: new (
+        optionsJson: string,
+        hostFs?: unknown,
+        useBatchingHost?: boolean,
+      ) => unknown;
+    };
+    const optionsJson = JSON.stringify({entryPoints: ['/host-only/app.ts']});
+
+    expect(() => new mod.WasmAnalyzer(optionsJson)).toThrowMatching((err: unknown) =>
+      String(err).includes('requires an AnalyzerHost'),
+    );
+    expect(() => new mod.WasmAnalyzer(optionsJson, null)).toThrowMatching((err: unknown) =>
+      String(err).includes('requires an AnalyzerHost'),
+    );
+    expect(() => new mod.WasmAnalyzer(optionsJson, undefined, false)).toThrowMatching(
+      (err: unknown) => String(err).includes('requires an AnalyzerHost'),
+    );
+    expect(() => new mod.WasmAnalyzer(optionsJson, {read: () => null})).toThrowMatching(
+      (err: unknown) => String(err).includes('host_fs is not supported in host-only WebAssembly'),
+    );
+  });
 });

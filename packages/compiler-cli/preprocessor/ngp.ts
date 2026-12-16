@@ -11,6 +11,7 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import {isDeclarationFilePath} from './src/compiler-utils.js';
+import {isHostLoadFailure} from './src/diagnostic.js';
 import {getDiagnosticPath, HybridCompiler, serializeDiagnostics} from './src/hybrid_compiler.js';
 import type {ProcessedFile} from './src/processor.js';
 import {
@@ -48,10 +49,10 @@ interface ResolvedOverlayConfig {
 export interface RunOptions {
   outDir?: string | null;
   /**
-   * Internal sparse VFS overlay directory (g3-only; omitted from `api.ts`). Mirrors `.ts` sources
-   * relative to `rootDir`, writing `<_overlayDir>/<relPath>.ng.ts`, `.ng.ts.map`, and (only when a
-   * TCB is generated) `.ngtypecheck.ts`, while skipping unchanged files without a TCB. Mutually
-   * exclusive with `outDir` and `inPlace`.
+   * Internal sparse VFS overlay directory (google3-only; omitted from `api.ts`). Mirrors `.ts`
+   * sources relative to `rootDir`, writing `<_overlayDir>/<relPath>.ng.ts`, `.ng.ts.map`, and
+   * (only when a TCB is generated) `.ngtypecheck.ts`, while skipping unchanged files without a TCB.
+   * Mutually exclusive with `outDir` and `inPlace`.
    */
   _overlayDir?: string | null;
   rootDir?: string;
@@ -179,6 +180,10 @@ async function processFile(
 
   // Declaration files are program inputs, not compilation outputs, so avoid emitting them.
   if (isDeclarationFilePath(filePath)) {
+    return;
+  }
+
+  if (isHostLoadFailure(file)) {
     return;
   }
 

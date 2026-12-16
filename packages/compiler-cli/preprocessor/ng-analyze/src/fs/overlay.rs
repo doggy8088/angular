@@ -1,6 +1,7 @@
 //! Virtual filesystem overlay that checks in-memory files first and falls back to
 //! [`crate::physical_fs::PhysicalFs`].
 
+use super::{is_absolute_path, normalize_path, normalize_path_structural};
 use crate::perf::Counter;
 use crate::physical_fs::{default_physical_fs, PhysicalFs};
 use oxc_resolver::{FileMetadata, FileSystem, ResolveError};
@@ -212,91 +213,12 @@ impl Clone for OverlayFileSystem {
     }
 }
 
-/// Helper to convert a PathBuf to a String without allocating if it is valid UTF-8.
-pub fn path_to_string(path: PathBuf) -> String {
-    path.into_os_string()
-        .into_string()
-        .unwrap_or_else(|os_str| os_str.to_string_lossy().into_owned())
-}
-
-/// `path` spelled as an import specifier: always with `/` separators, as
-/// `relative_specifier_between` spells relative ones.
-pub fn path_to_import_specifier(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
-}
-
-/// Whether `path` is absolute. `Path::is_absolute` is always `false` on `wasm32-unknown-unknown`,
-/// which has no platform path rules, so a rooted path (`/a/b`) counts as absolute there.
-pub fn is_absolute_path(path: &Path) -> bool {
-    path.is_absolute() || (cfg!(target_arch = "wasm32") && path.has_root())
-}
-
-/// Normalize a path for lookup (resolve . and .., remove trailing slashes)
-///
-/// Performs case-folding on case-insensitive platforms (Windows/macOS) to match real FS behavior.
-pub fn normalize_path<'a>(path: &'a Path) -> std::borrow::Cow<'a, Path> {
-    let normalized = normalize_path_structural(path);
-
-    let needs_case_fold = cfg!(any(target_os = "windows", target_os = "macos"))
-        && normalized
-            .to_str()
-            .map(|s| s.chars().any(|c| c.is_uppercase()))
-            .unwrap_or(true);
-
-    if !needs_case_fold {
-        return normalized;
-    }
-
-    let path_str = normalized.to_string_lossy().to_lowercase();
-    std::borrow::Cow::Owned(PathBuf::from(path_str))
-}
-
-pub fn normalize_path_structural<'a>(path: &'a Path) -> std::borrow::Cow<'a, Path> {
-    // Fast path: check if normalization is needed
-    let has_trailing_slash = path
-        .as_os_str()
-        .to_str()
-        .map(|s| s.ends_with('/') || s.ends_with('\\'))
-        .unwrap_or(true);
-
-    let path_str = path.to_str().unwrap_or("");
-    let needs_normalization = has_trailing_slash
-        || path_str.contains("/./")
-        || path_str.contains("\\.\\")
-        || path_str.starts_with("./")
-        || path_str.starts_with("../")
-        || path_str.starts_with(".\\")
-        || path_str.starts_with("..\\")
-        || path_str.ends_with("/.")
-        || path_str.ends_with("\\.")
-        || path.components().any(|c| {
-            matches!(
-                c,
-                std::path::Component::ParentDir | std::path::Component::CurDir
-            )
-        });
-
-    if !needs_normalization {
-        return std::borrow::Cow::Borrowed(path);
-    }
-
-    let mut result = PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::ParentDir => {
-                result.pop();
-            }
-            std::path::Component::CurDir => {}
-            other => {
-                result.push(other);
-            }
-        }
-    }
-    std::borrow::Cow::Owned(result)
-}
-
 impl OverlayFileSystem {
     /// Create a new overlay filesystem.
+    pub fn new() -> Self {
+        Self::new_with_overlay()
+    }
+
     pub fn new_with_overlay() -> Self {
         Self::new_with_allowed_sources(None)
     }
@@ -675,6 +597,12 @@ impl crate::resource_loader::ResourceResolverFs for OverlayFileSystem {
     }
 }
 
+impl Default for OverlayFileSystem {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl FileSystem for OverlayFileSystem {
     fn new() -> Self {
         // Default constructor for the trait - creates empty overlay
@@ -899,18 +827,6 @@ impl FileSystem for OverlayFileSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_path_to_import_specifier_uses_forward_slashes() {
-        assert_eq!(
-            path_to_import_specifier(Path::new("C:\\work\\app\\cmp.ts")),
-            "C:/work/app/cmp.ts"
-        );
-        assert_eq!(
-            path_to_import_specifier(Path::new("/work/app/cmp.ts")),
-            "/work/app/cmp.ts"
-        );
-    }
 
     #[test]
     fn test_virtual_file_read() {

@@ -85,6 +85,12 @@ Angular CLI 會自動安裝程式庫的最新版本，而這個範例更進一�
    | `rootDir` | 指定你的 `schematics` 資料夾包含要編譯的輸入檔案。                                 |
    | `outDir`  | 對應到程式庫的輸出資料夾。預設是工作區根目錄下的 `dist/my-lib` 資料夾。 |
 
+1. 在 `schematics` 資料夾中加入一個 `package.json` 檔案，將你的原理圖標記為 CommonJS。
+   `ng build` 指令會將你的程式庫輸出為 ES 模組（`dist/my-lib/package.json` 中的 `"type": "module"`）。
+   若沒有這個檔案，Node.js 也會把你編譯後的原理圖當成 ES 模組載入。
+
+   <docs-code header="projects/my-lib/schematics/package.json (模組格式)" path="adev/src/content/examples/schematics-for-libraries/projects/my-lib/schematics/package.json"/>
+
 1. 若要確保你的原理圖原始檔案被編譯進程式庫的 bundle，請把下列指令碼加入程式庫專案根資料夾（`projects/my-lib`）中的 `package.json` 檔案。
 
    <docs-code header="projects/my-lib/package.json (建置指令碼)" path="adev/src/content/examples/schematics-for-libraries/projects/my-lib/package.json"/>
@@ -151,7 +157,7 @@ ng generate my-lib:my-service
 
    ```ts {header: "projects/my-lib/schematics/my-service/files/__name@dasherize__.service.ts.template (原理圖範本)"}
 
-   import { Service } from '@angular/core';
+   import { Service, inject } from '@angular/core';
    import { HttpClient } from '@angular/common/http';
 
    @Service()
@@ -210,8 +216,6 @@ Schematics 框架提供了一套檔案範本系統，同時支援路徑範本與
    把下列程式碼加入你的工廠函式。
 
    <docs-code header="projects/my-lib/schematics/my-service/index.ts (Schema 匯入)" path="adev/src/content/examples/schematics-for-libraries/projects/my-lib/schematics/my-service/index.ts" region="workspace"/>
-
-   務必檢查脈絡是否存在，並擲出適當的錯誤。
 
 1. 有了專案名稱之後，用它來取得專案專屬的設定資訊。
 
