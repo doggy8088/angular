@@ -11,7 +11,7 @@ Signal Forms 採用模型驅動的方法，直接從你提供的模型推導出�
 ```ts
 interface AppointmentFormModel {
   name: string; // Appointment owner's name
-  date: Date; // Appointment date (carries only date information, time component is unused)
+  date: Date | null; // Appointment date (carries only date information, time component is unused)
   time: string; // Selected time as a string
 }
 
@@ -98,12 +98,12 @@ interface PasswordChangeData {
 
 例如，想像一個飲料訂購表單，有一個 `size` 欄位（6 入、12 入或 24 入包裝）與一個 `quantity` 欄位。UI 用下拉選單（`<select>`）選尺寸，用數字輸入（`<input type="number">`）填數量。
 
-雖然尺寸選項看起來是數字，但 `<select>` 元素處理的是字串值，所以 `size` 應塑模為字串。另一方面，`<input type="number">` 處理的是數字，所以 `quantity` 可以塑模為數字。
+雖然尺寸選項看起來是數字，但 `<select>` 元素處理的是字串值，所以 `size` 應塑模為字串。另一方面，`<input type="number">` 處理的是數字，所以 `quantity` 可以塑模為數字。清空數字輸入會把值設為 `null`，因此型別中要包含 `null`。
 
 ```ts {prefer, header: 'Appropriate data types for the bound UI controls'}
 interface BeverageOrderFormModel {
   size: string; // Bound to: <select> (option values: "6", "12", "24")
-  quantity: number; // Bound to: <input type="number">
+  quantity: number | null; // Bound to: <input type="number">
 }
 ```
 

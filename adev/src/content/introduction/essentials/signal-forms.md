@@ -110,7 +110,7 @@ console.log(loginModel().email); // 'alice@wonderland.com'
 
 #### 數字
 
-數字輸入會在字串與數字之間自動轉換：
+數字輸入會在字串與數字之間自動轉換。清空輸入會把值設為 `null`，因此欄位的型別請使用 `number | null`：
 
 ```html
 <!-- Number - automatically converts to number type -->
@@ -119,7 +119,7 @@ console.log(loginModel().email); // 'alice@wonderland.com'
 
 #### 日期與時間
 
-日期輸入會把值儲存為 `YYYY-MM-DD` 字串，時間輸入則使用 `HH:mm` 格式：
+當欄位的值是字串時，日期輸入使用 `YYYY-MM-DD` 格式，時間輸入則使用 `HH:mm` 格式：
 
 ```html
 <!-- Date and time - stores as ISO format strings -->
@@ -127,11 +127,7 @@ console.log(loginModel().email); // 'alice@wonderland.com'
 <input type="time" [formField]="form.eventTime" />
 ```
 
-如果你需要把日期字串轉換成 Date 物件，可以把欄位值傳入 `Date()`：
-
-```ts
-const dateObject = new Date(form.eventDate().value());
-```
+若要改用 `Date` 物件，請把欄位的型別設為 `Date | null`。如此一來，日期與時間輸入會直接讀寫 `Date` 物件，清空輸入則會把值設為 `null`。
 
 #### 多行文字
 

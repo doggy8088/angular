@@ -13,6 +13,11 @@ export type IdKind = 'path' | 'virtual';
 export type ModuleFormat = 'ts' | 'tsx' | 'dts' | 'js' | 'jsx';
 export type ModuleRef = string | {id: string; idKind?: IdKind};
 
+/** Whether `p` is an absolute POSIX path or a Windows path with a drive letter (`C:/` or `C:\`). */
+export function isAbsolutePosixOrWindowsPath(p: string): boolean {
+  return p.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(p);
+}
+
 export function isVirtualModuleRef(ref: ModuleRef): boolean {
   return typeof ref !== 'string' && ref.idKind === 'virtual';
 }
@@ -194,6 +199,28 @@ export interface AnalyzerOptions {
    * `angularCompilerOptions._angularCoreVersion` (`false` below v19) when unset (default `true`).
    */
   implicitStandalone?: boolean;
+  /**
+   * ngtsc's local compilation mode (`angularCompilerOptions.compilationMode` of `'local'` or
+   * `'experimental-local'`). Only affects non-optimized analysis, where it:
+   * - reports each custom (non-Angular) class decorator (`NG1005`) and leaves the class out of
+   *   the results;
+   * - keeps `@NgModule` classes whose analysis failed in the results instead of omitting them.
+   *
+   * Falls back to the tsconfig's `compilationMode` when unset (default `false`).
+   */
+  localCompilation?: boolean;
+  /**
+   * ngtsc's experimental declaration-only emission (`emitDeclarationOnly` together with
+   * `angularCompilerOptions._experimentalAllowEmitDeclarationOnly`). Only affects non-optimized
+   * analysis, where it does everything `localCompilation` does and also:
+   * - resolves `@NgModule` `imports`/`exports` into isolated type tuples, reading the `.d.ts`
+   *   files they reference;
+   * - resolves host directives against ambient globals only;
+   * - reports inline input transforms whose first parameter is untyped or a rest parameter.
+   *
+   * Falls back to the tsconfig when unset (default `false`).
+   */
+  emitDeclarationOnly?: boolean;
   /** Configuration of the built-in file-system module resolution. */
   defaultHost?: DefaultHostConfig;
 }
@@ -1068,4 +1095,9 @@ export interface UrlMetadata {
   resolvedPath: string;
   idKind?: IdKind;
   stringLiteralSpan?: SpanMetadata;
+  /**
+   * `true` when the resource failed to resolve or load. For `styleUrls` entries, this means it
+   * has no corresponding entry in `stylesFromUrls`.
+   */
+  isMissing?: boolean;
 }

@@ -105,8 +105,12 @@ import {
 import {analyzeForeignComponentFeatures} from './foreign_component.js';
 import {extractHmrMetadata, getHmrUpdateDeclaration} from './hmr.js';
 import type {IAnalyzer} from './hybrid_compiler.js';
-import {ExpressionPrinter, RawSource} from './output_ast_printer.js';
-import {OutputSourceMapBuilder, type OutputSourceMapOptions} from './output_source_map.js';
+import {ExpressionPrinter, RawSource, type PrintedSnippet} from './output_ast_printer.js';
+import {
+  generateUnprocessedSourceMap,
+  OutputSourceMapBuilder,
+  type OutputSourceMapOptions,
+} from './output_source_map.js';
 import {Counter, SpanKind, type Tracer} from './perf.js';
 import {
   combineTcbContent,
@@ -118,6 +122,49 @@ import {
 } from './tcb.js';
 import {lineNumberAtOffset, offsetToPosition} from './tcb_util.js';
 import type * as nga from './types.js';
+
+/** Context describing a stylesheet passed to {@link TransformStylesheet}. */
+export type StylesheetTransformContext =
+  | {
+      /** Inline stylesheet: `@Component({ styles: [...] })` or a template `<style>` block. */
+      readonly origin: 'component' | 'template';
+      /** Component file (or external template path/ID for a `<style>` in a `templateUrl`). */
+      readonly containingFile: string;
+      /** Owning `@Component` class name. */
+      readonly className: string;
+      /** 0-based index within the component's `styles` array or the template's `<style>` blocks. */
+      readonly index: number;
+    }
+  | {
+      /** Stylesheet from `styleUrl`, `styleUrls`, or a template `<link rel="stylesheet">`. */
+      readonly origin: 'external';
+      /** Resolved stylesheet path or opaque resource ID. */
+      readonly id: string;
+      /** Whether `id` is a file system path (`'path'`) or a host-defined virtual ID (`'virtual'`). */
+      readonly idKind: nga.IdKind;
+      /** File that declared the reference (component file for `styleUrl`, template for `<link>`). */
+      readonly containingFile: string;
+      /** Owning `@Component` class name. */
+      readonly className: string;
+    };
+
+/** Transformed stylesheet output returned by {@link TransformStylesheet}. */
+export interface StylesheetTransformResult {
+  readonly code: string;
+  /** Optional transitive dependency paths (e.g. Sass `@use` partials) for cache invalidation. */
+  readonly dependencies?: readonly string[];
+}
+
+/**
+ * Transforms a component stylesheet before Angular encapsulates and emits it.
+ *
+ * Returning `null` leaves `code` unchanged. To suppress a stylesheet (for example after reporting
+ * a preprocessor error out of band), return `{code: ''}`.
+ */
+export type TransformStylesheet = (
+  code: string,
+  context: StylesheetTransformContext,
+) => StylesheetTransformResult | null | Promise<StylesheetTransformResult | null>;
 
 interface HybridParseTemplateOptions extends ParseTemplateOptions {
   linkerJitMode?: boolean;
@@ -152,6 +199,7 @@ interface HybridCompilerContext {
   rootDirs?: string[];
   enableHmr?: boolean;
   hmrUpdateTarget?: string;
+  transformStylesheet?: TransformStylesheet;
   tracer: Tracer;
 }
 
@@ -168,6 +216,10 @@ const R3NgModuleMetadataKind = {Global: 0, Local: 1, Isolated: 2} as const;
 const R3SelectorScopeMode = {Inline: 0, SideEffect: 1, Omit: 2} as const;
 
 export interface ProcessedFile {
+  /**
+   * Edited view of the source file. Do not mutate in place: `HybridCompiler` caches and reuses
+   * `ProcessedFile` instances across incremental builds.
+   */
   magicString: MagicString;
   /**
    * Generates the source map of `magicString.toString()`. Unlike `magicString.generateMap()`,
@@ -184,20 +236,17 @@ export interface ProcessedFile {
   hmrUpdateModule?: string | null;
   referencedStyleFiles?: string[];
   referencedVirtualStyleFiles?: string[];
+  /** Additional stylesheet dependency paths reported by `transformStylesheet`. */
+  stylesheetDependencies?: string[];
   /** Whether any template `<link rel="stylesheet">` failed to resolve or load. */
   hasUnresolvedStyleLinks?: boolean;
 }
 
 /** The result for a file with nothing to compile, whose output is its original text. */
-function unprocessedFile(s: MagicString): ProcessedFile {
+function unprocessedFile(s: MagicString, filePath: string): ProcessedFile {
   return {
     magicString: s,
-    generateSourceMap: (options = {}) =>
-      s.generateMap({
-        ...options,
-        // Disable high resolution source maps, because they use a lot of memory.
-        hires: 'boundary',
-      }),
+    generateSourceMap: (options) => generateUnprocessedSourceMap(s, filePath, options),
   };
 }
 
@@ -353,7 +402,7 @@ export async function processFile(
 ): Promise<ProcessedFile> {
   const result = metadata || (await rawCtx.analyzer.getMetadataForFile(filePath));
   if (!result) {
-    return unprocessedFile(new MagicString(content));
+    return unprocessedFile(new MagicString(content), filePath);
   }
   const {parsedTemplates: templatesByClass} = getOrCreateFileAnalysis(rawCtx.fileCache, filePath);
   const resourceMap = new Map<string, nga.ResolvedResource | null>();
@@ -390,6 +439,17 @@ export async function processFile(
     metadataMap: chunkContext?.metadataMap || rawCtx.metadataMap || new Map(),
     eagerlyUsedDeclarations: chunkContext?.eagerlyUsedDeclarations || new Map(),
   };
+  const {byClass: transformedStylesByClass, dependencies: stylesheetDependencies} =
+    ctx.transformStylesheet
+      ? await transformFileStyles(
+          ctx.transformStylesheet,
+          ctx,
+          filePath,
+          result.classes,
+          templatesByClass,
+          resourceMap,
+        )
+      : {byClass: undefined, dependencies: []};
   const s = new MagicString(content);
   const fileDiagnostics: nga.NgDiagnostic[] = [
     ...(chunkContext?.cycleDiagnostics?.get(filePath) ?? []),
@@ -406,7 +466,17 @@ export async function processFile(
     format: result.format,
   });
   // Compiled text goes through `out` rather than `s` directly, so its source mappings survive.
-  const out = new OutputSourceMapBuilder(s, printer, filePath, content);
+  // Virtual IDs are opaque, so the source map must not rewrite them as paths.
+  const virtualSources = new Set<string>();
+  if (result.idKind === 'virtual') {
+    virtualSources.add(filePath);
+  }
+  for (const {component} of classes) {
+    if (component?.templateUrl?.idKind === 'virtual') {
+      virtualSources.add(component.templateUrl.resolvedPath);
+    }
+  }
+  const out = new OutputSourceMapBuilder(s, printer, filePath, content, virtualSources);
   const generateSourceMap = (options?: OutputSourceMapOptions) => out.generateMap(options);
 
   if (!ctx.emitDeclarationOnly) {
@@ -462,6 +532,7 @@ export async function processFile(
     filePath,
     content,
     readResource: resourceMap,
+    transformedStylesByClass,
     s,
     result,
     printer,
@@ -508,8 +579,145 @@ export async function processFile(
     referencedStyleFiles: referencedStyleFiles.length > 0 ? referencedStyleFiles : undefined,
     referencedVirtualStyleFiles:
       referencedVirtualStyleFiles.length > 0 ? referencedVirtualStyleFiles : undefined,
+    stylesheetDependencies: stylesheetDependencies.length > 0 ? stylesheetDependencies : undefined,
     hasUnresolvedStyleLinks: file.hasUnresolvedStyleLinks || undefined,
   };
+}
+
+/** Names the stylesheet `context` describes, for error messages. */
+function describeStylesheet(context: StylesheetTransformContext): string {
+  switch (context.origin) {
+    case 'external':
+      return `stylesheet '${context.id}'`;
+    case 'component':
+      return `@Component.styles[${context.index}]`;
+    case 'template':
+      return `template <style> block ${context.index} in '${context.containingFile}'`;
+  }
+}
+
+async function transformFileStyles(
+  transformStylesheet: TransformStylesheet,
+  ctx: ProcessFileContext,
+  filePath: string,
+  classes: readonly nga.ClassMetadata[],
+  templatesByClass: ReadonlyMap<string, ParsedComponentTemplate>,
+  resourceMap: ReadonlyMap<string, nga.ResolvedResource | null>,
+): Promise<{
+  byClass: Map<nga.ClassMetadata, string[]>;
+  dependencies: string[];
+}> {
+  const byClass = new Map<nga.ClassMetadata, string[]>();
+  const dependencies = new Set<string>();
+  const externalRuntimeStyles = !!ctx.externalRuntimeStyles;
+  const tasks: Array<Promise<void>> = [];
+
+  for (const classMeta of classes) {
+    const {className, component, directive, ngModule} = classMeta;
+    if (!component || !className) {
+      continue;
+    }
+    if (ctx.hmrUpdateTarget !== undefined && className !== ctx.hmrUpdateTarget) {
+      continue;
+    }
+    if (component.isJit || directive?.isJit || ngModule?.isJit) {
+      continue;
+    }
+    if (ctx.cyclicClasses.has(`${filePath}#${className}`)) {
+      continue;
+    }
+    const parsed = templatesByClass.get(makeClassKey(className, classMeta.span.start));
+    if (!parsed || (parsed.errors && parsed.errors.length > 0)) {
+      continue;
+    }
+
+    const templateContainingFile = component.templateUrl?.resolvedPath || filePath;
+    const styles: string[] = [];
+    const enqueue = (code: string, context: StylesheetTransformContext): void => {
+      const slot = styles.push(code) - 1;
+      tasks.push(
+        (async () => {
+          let transformed: StylesheetTransformResult | null;
+          try {
+            transformed = await transformStylesheet(code, context);
+          } catch (e) {
+            const reason = e instanceof Error ? e.message : String(e);
+            throw new Error(
+              `Failed to transform ${describeStylesheet(context)} for '${context.className}': ${reason}`,
+              {cause: e},
+            );
+          }
+          if (transformed === null) {
+            return;
+          }
+          for (const dep of transformed.dependencies ?? []) {
+            dependencies.add(dep);
+          }
+          styles[slot] = transformed.code;
+        })(),
+      );
+    };
+
+    if (!externalRuntimeStyles && component.stylesFromUrls?.length) {
+      // `resolve_style_urls` pushes to `styles_from_urls` iff `!is_missing`, in order.
+      const loadedStyleUrls = (component.styleUrls ?? []).filter((u) => !u.isMissing);
+      for (let i = 0; i < component.stylesFromUrls.length; i++) {
+        const urlMeta = loadedStyleUrls[i];
+        enqueue(component.stylesFromUrls[i], {
+          origin: 'external',
+          id: urlMeta.resolvedPath,
+          idKind: urlMeta.idKind ?? 'path',
+          containingFile: filePath,
+          className,
+        });
+      }
+    }
+
+    if (!externalRuntimeStyles) {
+      for (const styleUrl of parsed.styleUrls) {
+        const resource = resourceMap.get(styleUrl) ?? null;
+        if (resource?.error !== undefined || resource?.content == null) {
+          continue;
+        }
+        enqueue(resource.content, {
+          origin: 'external',
+          id: resource.resolvedPath,
+          idKind: resource.idKind ?? 'path',
+          containingFile: templateContainingFile,
+          className,
+        });
+      }
+    }
+
+    if (component.styles?.length) {
+      for (let i = 0; i < component.styles.length; i++) {
+        enqueue(component.styles[i], {
+          origin: 'component',
+          containingFile: filePath,
+          className,
+          index: i,
+        });
+      }
+    }
+
+    for (let i = 0; i < parsed.styles.length; i++) {
+      enqueue(parsed.styles[i], {
+        origin: 'template',
+        containingFile: templateContainingFile,
+        className,
+        index: i,
+      });
+    }
+
+    if (styles.length > 0) {
+      byClass.set(classMeta, styles);
+    }
+  }
+
+  if (tasks.length > 0) {
+    await Promise.all(tasks);
+  }
+  return {byClass, dependencies: Array.from(dependencies)};
 }
 
 type ProcessFileContext = HybridCompilerContext & {
@@ -525,6 +733,7 @@ interface FileCompilation {
   filePath: string;
   content: string;
   readResource: ReadonlyMap<string, nga.ResolvedResource | null>;
+  transformedStylesByClass?: ReadonlyMap<nga.ClassMetadata, string[]>;
   s: MagicString;
   result: nga.AnalysisResult;
   printer: ExpressionPrinter;
@@ -568,6 +777,7 @@ function compileClasses(file: FileCompilation): string | null | undefined {
     filePath,
     content,
     readResource,
+    transformedStylesByClass,
     s,
     result,
     printer,
@@ -802,12 +1012,13 @@ function compileClasses(file: FileCompilation): string | null | undefined {
         changeDetectionValue = component.changeDetectionValue ?? null;
       }
 
-      // When `externalRuntimeStyles` is enabled, styleUrls are not loaded from disk; instead
-      // the resolved resource URLs are emitted via the `ɵɵExternalStylesFeature(...)` so the
-      // runtime can fetch them. Inline styles are likewise treated as external URLs. Mirrors
-      // the reference component handler.
+      // When `externalRuntimeStyles` is enabled, external stylesheets (`styleUrls` and template
+      // `<link>` elements) are not inlined; instead their resolved URLs are emitted via
+      // `ɵɵExternalStylesFeature(...)` so the runtime can fetch them. Inline styles stay bundled
+      // into `allStyles` (see below).
       // https://github.com/angular/angular/blob/5b525f9/packages/compiler-cli/src/ngtsc/annotations/component/src/handler.ts#L868-L978
       const externalRuntimeStyles = !!ctx.externalRuntimeStyles;
+      const transformedStyles = transformedStylesByClass?.get(classMeta);
 
       // Collect styles in precedence order (least to greatest priority => array start to end):
       // 1. styleUrls from @Component (component.stylesFromUrls)
@@ -815,7 +1026,7 @@ function compileClasses(file: FileCompilation): string | null | undefined {
       // 3. styles from @Component (component.styles)
       // 4. <style> from template (parsed.styles)
       // https://github.com/angular/angular/blob/0eeb1b5/packages/compiler-cli/src/ngtsc/annotations/component/src/handler.ts#L837-L839
-      const allStyles: string[] = [];
+      const allStyles: string[] = transformedStyles ?? [];
       const externalStyles: string[] = [];
       if (externalRuntimeStyles) {
         for (const styleUrl of component.styleUrls ?? []) {
@@ -823,7 +1034,7 @@ function compileClasses(file: FileCompilation): string | null | undefined {
             externalStyles.push(styleUrl.resolvedPath);
           }
         }
-      } else if (component.stylesFromUrls) {
+      } else if (!transformedStyles && component.stylesFromUrls) {
         allStyles.push(...component.stylesFromUrls);
       }
 
@@ -927,7 +1138,9 @@ function compileClasses(file: FileCompilation): string | null | undefined {
         }
 
         if (resource?.content != null) {
-          allStyles.push(resource.content);
+          if (!transformedStyles) {
+            allStyles.push(resource.content);
+          }
         } else {
           file.hasUnresolvedStyleLinks = true;
           // NG2008 (COMPONENT_RESOURCE_NOT_FOUND), anchored where ngtsc anchors
@@ -945,12 +1158,15 @@ function compileClasses(file: FileCompilation): string | null | undefined {
         }
       }
 
-      // Inline styles (`styles` and `<style>`) are always bundled into `allStyles`, even under
-      // `externalRuntimeStyles`, matching `ngtsc` synchronous compilation behavior.
-      if (component.styles) {
-        allStyles.push(...component.styles);
+      // Inline styles (`styles` and `<style>`) stay bundled into `allStyles`, even under
+      // `externalRuntimeStyles`: `transformStylesheet` always returns CSS text rather than
+      // external URLs (matching `ngtsc` when inline styles are not externalized).
+      if (!transformedStyles) {
+        if (component.styles) {
+          allStyles.push(...component.styles);
+        }
+        allStyles.push(...parsed.styles);
       }
-      allStyles.push(...parsed.styles);
 
       // Loose `!= null` treats both `null` (JSON sidecar wire) and `undefined` (Napi) as absent.
       const hasStyleField = component.styleUrls != null || component.styles != null;
@@ -2075,8 +2291,27 @@ function serializeOutput(file: FileCompilation): void {
     eagerDependencyNames,
   } = file;
   const {classes, importsEnd, imports: importDeclarations} = result;
+  // Print all runtime expressions and statements (across every class, then `sharedPool`) BEFORE
+  // any `.d.ts` type annotations (`printer.printType`). In ngtsc, JS emit translates runtime code
+  // with `enableTypeReification: false` (and `.d.ts` uses a separate `ImportManager`), so type-only
+  // references — such as `ɵmod`'s type under `onlyPublishPublicTypingsForNgModules` — never affect
+  // runtime namespace import allocation order (`i1`, `i2`, ...), which determines ESM evaluation
+  // order.
+  // https://github.com/angular/angular/blob/91abca7dd0/packages/compiler-cli/src/ngtsc/transform/src/transform.ts#L170-L222
+  printer.takePendingSnippets();
+  const flushers: Array<() => void> = [];
   for (const compiledClass of compiledClasses) {
-    appendCompiledClass(compiledClass, out, printer, ctx);
+    appendCompiledClass(compiledClass, out, printer, ctx, flushers);
+  }
+  const poolStatements =
+    sharedPool.statements.length > 0
+      ? '\n' +
+        sharedPool.statements.map((stmt) => printer.printStatement(stmt, 0)).join('\n') +
+        '\n'
+      : '';
+  const poolSnippets = printer.takePendingSnippets();
+  for (const flush of flushers) {
+    flush();
   }
 
   for (const local of eagerDependencyNames) {
@@ -2123,19 +2358,12 @@ function serializeOutput(file: FileCompilation): void {
     }
   }
 
-  const poolStatements =
-    sharedPool.statements.length > 0
-      ? '\n' +
-        sharedPool.statements.map((stmt) => printer.printStatement(stmt, 0)).join('\n') +
-        '\n'
-      : '';
-
   const topOfFileStatements = [...hoistedImports, printer.getImportStatements(), poolStatements]
     .filter(Boolean)
     .join('\n');
   if (topOfFileStatements) {
     const prefix = importsEnd === 0 || content[importsEnd - 1] === '\n' ? '' : '\n';
-    out.appendRight(importsEnd, prefix + topOfFileStatements + '\n');
+    out.appendRight(importsEnd, prefix + topOfFileStatements + '\n', poolSnippets);
   }
 }
 
@@ -2248,11 +2476,34 @@ interface CompiledClass {
   hmrInitializerStmt: o.Statement | null;
 }
 
+function printStaticField(
+  name: string,
+  compiled: R3CompiledExpression,
+  printer: ExpressionPrinter,
+  ctx: HybridCompilerContext,
+): {snippets: PrintedSnippet[]; format: () => string} {
+  const value = printer.print(compiled.expression);
+  const snippets = printer.takePendingSnippets();
+  const isPure = compiled.expression instanceof o.InvokeFunctionExpr && compiled.expression.pure;
+  return {
+    snippets,
+    format: () =>
+      createStaticField(
+        name,
+        value,
+        printer.emitTypes ? printer.printType(compiled.type) : null,
+        isPure,
+        ctx.isClosureCompilerEnabled,
+      ),
+  };
+}
+
 function appendCompiledClass(
   compiled: CompiledClass,
   out: OutputSourceMapBuilder,
   printer: ExpressionPrinter,
   ctx: HybridCompilerContext,
+  flushers: Array<() => void>,
 ): void {
   const {
     classMeta: {span},
@@ -2264,46 +2515,34 @@ function appendCompiledClass(
   } = compiled;
 
   for (const field of fields) {
-    const compiledFactory = field.factory ? compileFactoryField(field.factory, printer, ctx) : '';
-    const defIsPure =
-      field.def.def.expression instanceof o.InvokeFunctionExpr && field.def.def.expression.pure;
-    const compiledDef = createStaticField(
-      field.def.name,
-      printer.print(field.def.def.expression),
-      printer.emitTypes ? printer.printType(field.def.def.type) : null,
-      defIsPure,
-      ctx.isClosureCompilerEnabled,
-    );
-    out.appendLeft(span.end - 1, compiledFactory + compiledDef + (field.coercionMembers ?? ''));
+    const factory = field.factory ? printStaticField('ɵfac', field.factory, printer, ctx) : null;
+    const def = printStaticField(field.def.name, field.def.def, printer, ctx);
+    const snippets = [...(factory?.snippets ?? []), ...def.snippets];
+    flushers.push(() => {
+      out.appendLeft(
+        span.end - 1,
+        (factory?.format() ?? '') + def.format() + (field.coercionMembers ?? ''),
+        snippets,
+      );
+    });
   }
 
   let ngModuleStatements = '';
+  let ngModuleStatementSnippets: PrintedSnippet[] = [];
   if (ngModule !== null) {
-    const compiledFac = compileFactoryField(ngModule.factory, printer, ctx);
-    const modIsPure =
-      ngModule.mod.expression instanceof o.InvokeFunctionExpr && ngModule.mod.expression.pure;
-    const compiledMod = createStaticField(
-      'ɵmod',
-      printer.print(ngModule.mod.expression),
-      printer.emitTypes ? printer.printType(ngModule.mod.type) : null,
-      modIsPure,
-      ctx.isClosureCompilerEnabled,
-    );
+    const factory = printStaticField('ɵfac', ngModule.factory, printer, ctx);
+    const mod = printStaticField('ɵmod', ngModule.mod, printer, ctx);
     if (ngModule.statements.length > 0) {
       ngModuleStatements = ngModule.statements
         .map((stmt) => printer.printStatement(stmt, 0))
         .join('\n');
+      ngModuleStatementSnippets = printer.takePendingSnippets();
     }
-    const injIsPure =
-      ngModule.inj.expression instanceof o.InvokeFunctionExpr && ngModule.inj.expression.pure;
-    const compiledInj = createStaticField(
-      'ɵinj',
-      printer.print(ngModule.inj.expression),
-      printer.emitTypes ? printer.printType(ngModule.inj.type) : null,
-      injIsPure,
-      ctx.isClosureCompilerEnabled,
-    );
-    out.appendLeft(span.end - 1, compiledFac + compiledMod + compiledInj);
+    const inj = printStaticField('ɵinj', ngModule.inj, printer, ctx);
+    const snippets = [...factory.snippets, ...mod.snippets, ...inj.snippets];
+    flushers.push(() => {
+      out.appendLeft(span.end - 1, factory.format() + mod.format() + inj.format(), snippets);
+    });
   }
 
   if (classMetadataStmt !== null) {
@@ -2315,7 +2554,9 @@ function appendCompiledClass(
     if (emitOutsideClass) {
       out.appendRight(span.end, '\n' + metadata);
     } else {
-      out.appendLeft(span.end - 1, metadata);
+      // Defer alongside static fields so the static block stays after them inside the class body.
+      const snippets = printer.takePendingSnippets();
+      flushers.push(() => out.appendLeft(span.end - 1, metadata, snippets));
     }
   }
 
@@ -2335,7 +2576,7 @@ function appendCompiledClass(
   // metadata statement to the front of these statements before emission.
   // https://github.com/angular/angular/blob/83622ee/packages/compiler-cli/src/ngtsc/annotations/ng_module/src/handler.ts#L1007-L1014
   if (ngModuleStatements) {
-    out.appendRight(span.end, '\n' + ngModuleStatements + '\n');
+    out.appendRight(span.end, '\n' + ngModuleStatements + '\n', ngModuleStatementSnippets);
   }
 }
 
@@ -3769,22 +4010,6 @@ function compileFactory(
   return compilationMode === 'partial'
     ? compileDeclareFactoryFunction(meta)
     : compileFactoryFunction(meta);
-}
-
-function compileFactoryField(
-  factoryRes: any,
-  printer: ExpressionPrinter,
-  ctx: HybridCompilerContext,
-): string {
-  const factoryIsPure =
-    factoryRes.expression instanceof o.InvokeFunctionExpr && factoryRes.expression.pure;
-  return createStaticField(
-    'ɵfac',
-    printer.print(factoryRes.expression),
-    printer.emitTypes ? printer.printType(factoryRes.type) : null,
-    factoryIsPure,
-    ctx.isClosureCompilerEnabled,
-  );
 }
 
 type DeclarationListEmitModeType =

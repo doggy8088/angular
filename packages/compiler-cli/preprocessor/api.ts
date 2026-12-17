@@ -27,7 +27,12 @@ export type {
   CreateHybridCompilerOptions,
   HybridCompilerOptions,
   IAnalyzer,
+  StylesheetTransformContext,
+  StylesheetTransformResult,
+  TransformStylesheet,
 } from './src/hybrid_compiler.js';
+export type {OutputSourceMapOptions} from './src/output_source_map.js';
+export type {ProcessedFile} from './src/processor.js';
 
 // The sidecar transport: usable with no N-API addon and no wasm engine present.
 export {SidecarAnalyzer} from './src/analyzer_sidecar.js';

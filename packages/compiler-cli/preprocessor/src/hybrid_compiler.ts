@@ -30,7 +30,15 @@ import {IncrementalEmitTracker} from './incremental.js';
 import {getIndexedComponents} from './indexing/indexer.js';
 import {fingerprintOf, ProcessedFileCache} from './processed_file_cache.js';
 import {Counter, NOOP_TRACER, SpanKind, type AnalyzerPerfTake, type Tracer} from './perf.js';
-import {buildTcbTargets, processFile, type ProcessedFile} from './processor.js';
+import {
+  buildTcbTargets,
+  processFile,
+  type ProcessedFile,
+  type StylesheetTransformContext,
+  type StylesheetTransformResult,
+  type TransformStylesheet,
+} from './processor.js';
+import {ResourceOwnerIndex} from './resource_owner_index.js';
 import {
   buildTypeCheckingConfig,
   combineTcbContent,
@@ -98,8 +106,9 @@ function targetsDeclarationFile(
   return format !== undefined ? format === 'dts' : isDeclarationFilePath(target);
 }
 
-function isAbsolutePosixOrWindowsPath(p: string): boolean {
-  return p.startsWith('/') || /^[a-zA-Z]:\//.test(p);
+/** Like `isAbsolutePosixOrWindowsPath`, also accepting UNC paths (`\\server\share`). */
+function isAbsoluteFilePath(p: string): boolean {
+  return nga.isAbsolutePosixOrWindowsPath(p) || p.startsWith('\\\\');
 }
 
 /**
@@ -213,69 +222,125 @@ export interface HybridCompilerOptions {
    * have differed.
    */
   verifyReusedProcessedFiles?: boolean;
+  /**
+   * Optional callback to transform each component stylesheet before encapsulation and emit.
+   *
+   * Called once per stylesheet, per component, every time the owning file is processed. Calls
+   * for one file run concurrently and are not deduplicated, so callers that share stylesheets
+   * across components should cache. External stylesheets are not passed when
+   * `externalRuntimeStyles` is enabled. A thrown or rejected error fails processing of the whole
+   * file; to report a preprocessor error and still compile the component, return `{code: ''}`.
+   * `dependencies` should use the same absolute paths (or virtual IDs) that are later passed to
+   * `invalidateFiles`/`updateFileContent`.
+   */
+  transformStylesheet?: TransformStylesheet;
   /** Records perf spans and counters. Defaults to `NOOP_TRACER`. */
   tracer?: Tracer;
 }
 
+export type {StylesheetTransformContext, StylesheetTransformResult, TransformStylesheet};
+
 /** Options for {@link createHybridCompiler}. */
 export interface CreateHybridCompilerOptions {
+  /**
+   * Compiler options merged shallowly over those returned by `innerAnalyzer.getCompilerOptions()`
+   * (keys with `undefined` values are ignored so they do not clear analyzer-provided values).
+   * Useful both for overriding tsconfig settings and for host-only analyzers that do not read a
+   * tsconfig.
+   *
+   * These only configure the `HybridCompiler`; the analyzer reads its own settings from its
+   * tsconfig or `AnalyzerOptions`. Options that affect analysis must be given to the analyzer:
+   *
+   * - Read only by the analyzer, so they have no effect here: `strictStandalone`,
+   *   `strictInjectionParameters`, `compileNonExportedClasses`, `generateExtraImportsInLocalMode`,
+   *   `_angularCoreVersion` (`implicitStandalone`), and `_useHostForImportGeneration` /
+   *   `_useHostForImportAndAliasGeneration` (`useHostForImportGeneration`).
+   * - Read by both, so they must agree: `_enableHmr` (`enableHmr`), `_compilePoisonedComponents`
+   *   (`usePoisonedData`), `_isAngularCoreCompilation` (`angularCoreCompilation`),
+   *   `compilationMode` (`localCompilation` when `'local'` or `'experimental-local'`), and
+   *   `emitDeclarationOnly` (`emitDeclarationOnly`; here it also requires
+   *   `_experimentalAllowEmitDeclarationOnly: true`, whereas `AnalyzerOptions.emitDeclarationOnly`
+   *   does not). `workspaceName` and `rootDirs` also matter to the analyzer when it uses
+   *   host-style import generation (`workspaceName`, `importPrefixRoots`).
+   */
+  compilerOptions?: NgpCompilerOptions;
   optimize?: boolean;
   rootDir?: string;
   enableTemplateTypeChecker?: boolean;
   incremental?: boolean;
+  transformStylesheet?: TransformStylesheet;
   tracer?: Tracer;
 }
 
+function mergeCompilerOptions(
+  base: NgpCompilerOptions | undefined,
+  overrides: NgpCompilerOptions | undefined,
+): NgpCompilerOptions {
+  if (!overrides) {
+    return base ?? {};
+  }
+  const defined = Object.fromEntries(
+    Object.entries(overrides).filter(([, value]) => value !== undefined),
+  );
+  return {...base, ...defined};
+}
+
 /**
- * Creates a configured {@link HybridCompiler} using compiler options read from `innerAnalyzer`.
+ * Creates a configured {@link HybridCompiler} using compiler options read from `innerAnalyzer`,
+ * merged with any explicit `options.compilerOptions` overrides.
  */
 export function createHybridCompiler(
   innerAnalyzer: IAnalyzer,
   options: CreateHybridCompilerOptions = {},
 ): HybridCompiler {
-  const angularCompilerOptions = innerAnalyzer.getCompilerOptions?.();
-  const optionDiagnostics = verifyCompilerOptions(angularCompilerOptions ?? {});
+  const angularCompilerOptions = mergeCompilerOptions(
+    innerAnalyzer.getCompilerOptions?.(),
+    options.compilerOptions,
+  );
+  const optionDiagnostics = verifyCompilerOptions(angularCompilerOptions);
   const tcbConfig = buildTypeCheckingConfig(
     angularCompilerOptions,
     options.enableTemplateTypeChecker,
   );
-  const isClosureCompilerEnabled = angularCompilerOptions?.annotateForClosureCompiler === true;
+  const isClosureCompilerEnabled = angularCompilerOptions.annotateForClosureCompiler === true;
   const emitDeclarationOnly =
-    angularCompilerOptions?.emitDeclarationOnly === true &&
-    angularCompilerOptions?._experimentalAllowEmitDeclarationOnly === true;
+    angularCompilerOptions.emitDeclarationOnly === true &&
+    angularCompilerOptions._experimentalAllowEmitDeclarationOnly === true;
   const onlyPublishPublicTypingsForNgModules =
-    angularCompilerOptions?.onlyPublishPublicTypingsForNgModules === true;
-  const workspaceName = angularCompilerOptions?.workspaceName || undefined;
-  const rootDirs = angularCompilerOptions?.rootDirs;
-  const enableHmr = angularCompilerOptions?._enableHmr;
+    angularCompilerOptions.onlyPublishPublicTypingsForNgModules === true;
+  const workspaceName = angularCompilerOptions.workspaceName || undefined;
+  const rootDirs = angularCompilerOptions.rootDirs;
+  const enableHmr = angularCompilerOptions._enableHmr;
   const optimize = options.optimize ?? false;
-  const compilationMode = resolveCompilationMode(angularCompilerOptions ?? {}, {optimize});
+  const compilationMode = resolveCompilationMode(angularCompilerOptions, {optimize});
 
   return new HybridCompiler(innerAnalyzer, {
     optimize: compilationMode !== 'local',
     compilationMode,
     tcbConfig,
     optionDiagnostics,
-    legacyOptionalChaining: angularCompilerOptions?.legacyOptionalChaining,
+    legacyOptionalChaining: angularCompilerOptions.legacyOptionalChaining,
     isClosureCompilerEnabled,
-    onlyExplicitDeferDependencyImports: angularCompilerOptions?.onlyExplicitDeferDependencyImports,
-    enableTemplateSourceLocations: angularCompilerOptions?.enableTemplateSourceLocations,
+    externalRuntimeStyles: angularCompilerOptions.externalRuntimeStyles,
+    onlyExplicitDeferDependencyImports: angularCompilerOptions.onlyExplicitDeferDependencyImports,
+    enableTemplateSourceLocations: angularCompilerOptions.enableTemplateSourceLocations,
     emitDeclarationOnly,
     onlyPublishPublicTypingsForNgModules,
-    forbidOrphanComponents: angularCompilerOptions?.forbidOrphanComponents,
-    supportJitMode: angularCompilerOptions?.supportJitMode !== false,
-    preserveWhitespaces: angularCompilerOptions?.preserveWhitespaces,
-    supportTestBed: angularCompilerOptions?.supportTestBed,
-    enableI18nLegacyMessageIdFormat: angularCompilerOptions?.enableI18nLegacyMessageIdFormat,
-    i18nUseExternalIds: angularCompilerOptions?.i18nUseExternalIds,
-    i18nNormalizeLineEndingsInICUs: angularCompilerOptions?.i18nNormalizeLineEndingsInICUs,
+    forbidOrphanComponents: angularCompilerOptions.forbidOrphanComponents,
+    supportJitMode: angularCompilerOptions.supportJitMode !== false,
+    preserveWhitespaces: angularCompilerOptions.preserveWhitespaces,
+    supportTestBed: angularCompilerOptions.supportTestBed,
+    enableI18nLegacyMessageIdFormat: angularCompilerOptions.enableI18nLegacyMessageIdFormat,
+    i18nUseExternalIds: angularCompilerOptions.i18nUseExternalIds,
+    i18nNormalizeLineEndingsInICUs: angularCompilerOptions.i18nNormalizeLineEndingsInICUs,
     i18nPreserveWhitespaceForLegacyExtraction:
-      angularCompilerOptions?.i18nPreserveWhitespaceForLegacyExtraction,
+      angularCompilerOptions.i18nPreserveWhitespaceForLegacyExtraction,
     enableHmr,
     rootDir: options.rootDir,
     workspaceName,
     rootDirs,
     incremental: options.incremental,
+    transformStylesheet: options.transformStylesheet,
     tracer: options.tracer,
   });
 }
@@ -328,6 +393,7 @@ export class HybridCompiler {
   readonly complianceMode: boolean;
   readonly workspaceName?: string;
   readonly rootDirs?: string[];
+  readonly transformStylesheet?: TransformStylesheet;
   readonly tracer: Tracer;
   private readonly reuseProcessedFiles: boolean;
   private readonly verifyReusedProcessedFiles: boolean;
@@ -335,7 +401,12 @@ export class HybridCompiler {
   private readonly pendingVerification = new Map<string, ProcessedFile>();
   private readonly knownResources = new Set<string>();
   private readonly knownVirtualFiles = new Set<string>();
-  private readonly templateStyleUrlsByFile = new Map<string, string[]>();
+  /**
+   * Resources read while processing each file whose invalidation must drop its cached output even
+   * when unchanged on disk: template `<link>` stylesheets, plus (when `transformStylesheet` is set)
+   * reported dependencies, external `templateUrl`s, and inlined `styleUrls`.
+   */
+  private readonly processedResourceOwners = new ResourceOwnerIndex();
   private readonly unresolvedTemplateStyleFiles = new Set<string>();
   private readonly metadataByFile = new Map<string, nga.AnalysisResult>();
   private readonly knownFormats = new Map<string, nga.ModuleFormat>();
@@ -410,7 +481,7 @@ export class HybridCompiler {
     }
     if (options.rootDir !== undefined) {
       const norm = options.rootDir.replace(/\\/g, '/');
-      if (!isAbsolutePosixOrWindowsPath(norm)) {
+      if (!nga.isAbsolutePosixOrWindowsPath(norm)) {
         throw new Error(`'${options.rootDir}' in 'rootDir' must be an absolute path`);
       }
       this.rootDir = norm;
@@ -419,12 +490,13 @@ export class HybridCompiler {
     this.incrementalEnabled = options.incremental ?? true;
     this.reuseProcessedFiles = this.incrementalEnabled && (options.reuseProcessedFiles ?? true);
     this.verifyReusedProcessedFiles = options.verifyReusedProcessedFiles ?? false;
+    this.transformStylesheet = options.transformStylesheet;
     this.tracer = options.tracer ?? NOOP_TRACER;
     this.workspaceName = options.workspaceName;
     if (options.rootDirs) {
       this.rootDirs = options.rootDirs.map((d) => {
         const norm = d.replace(/\\/g, '/');
-        if (!isAbsolutePosixOrWindowsPath(norm)) {
+        if (!nga.isAbsolutePosixOrWindowsPath(norm)) {
           throw new Error(`'${d}' in 'rootDirs' must be an absolute path`);
         }
         return norm;
@@ -598,7 +670,7 @@ export class HybridCompiler {
     this.processedFiles.delete(filePath);
     this.currentProcessedFiles.delete(filePath);
     this.currentProcessErrors.delete(filePath);
-    this.templateStyleUrlsByFile.delete(filePath);
+    this.processedResourceOwners.delete(filePath);
     this.unresolvedTemplateStyleFiles.delete(filePath);
     this.ngContentSignatureByFile.delete(filePath);
     this.jsDirtyFiles.delete(filePath);
@@ -633,6 +705,14 @@ export class HybridCompiler {
   private invalidateCachedFile(filePath: string): void {
     this.fileCache.delete(filePath);
     this.metadataByFile.delete(filePath);
+  }
+
+  /** Drops the reusable output of each file in `owners` and marks it for re-emit. */
+  private dropProcessedOutput(owners: Iterable<string>): void {
+    for (const ownerTs of owners) {
+      this.processedFiles.delete(ownerTs);
+      this.jsDirtyFiles.add(ownerTs);
+    }
   }
 
   private recordComponentTemplateConsumers(filePath: string, result: nga.AnalysisResult): void {
@@ -841,9 +921,13 @@ export class HybridCompiler {
         throw new Error('Analyzer does not support clearResolutionCache');
       }
       const invalidated = await this.analyzer.clearResolutionCache();
-      for (const ownerTs of this.unresolvedTemplateStyleFiles) {
-        this.processedFiles.delete(ownerTs);
-        this.jsDirtyFiles.add(ownerTs);
+      this.dropProcessedOutput(this.unresolvedTemplateStyleFiles);
+      // The transform resolves its own inputs (e.g. Sass `@use` of a package), which the flush may
+      // also have changed. Dropping every tracked file also retries previously failed transforms
+      // (already recorded in `lastChunkByFile`).
+      if (this.transformStylesheet !== undefined) {
+        this.processedFiles.clear();
+        this.dropProcessedOutput(this.lastChunkByFile.keys());
       }
       // The flush also evicts declaration files that resolved their own re-exports. None of them
       // changed, and recording one would make the tracker start over and re-emit every file. The
@@ -922,17 +1006,26 @@ export class HybridCompiler {
           this.jsDirtyFiles.add(knownTs);
         }
       }
-      for (const [ownerTs, styleFiles] of this.templateStyleUrlsByFile) {
-        if (styleFiles.includes(filePath)) {
-          this.processedFiles.delete(ownerTs);
-          this.jsDirtyFiles.add(ownerTs);
-        }
+      // Owners whose processed output (template `<link>` or `transformStylesheet`) read the update,
+      // whether or not its text changed. Files the analyzer then reports as stale only through a
+      // dependency reuse their output by fingerprint.
+      this.dropProcessedOutput(this.processedResourceOwners.ownersOf(filePath));
+      if (hostPath !== filePath) {
+        this.dropProcessedOutput(this.processedResourceOwners.ownersOf(hostPath));
       }
       this.invalidateCachedFile(filePath);
       if (updateType === nga.FileUpdateType.Deleted) {
         deleted.push(filePath);
         this.evictRemovedFile(filePath);
       } else {
+        // A file reported as changed re-runs the transform for its inline styles even when its
+        // text is unchanged (e.g. an untracked partial they `@use` changed).
+        if (this.transformStylesheet !== undefined) {
+          this.processedFiles.delete(filePath);
+          if (this.lastChunkByFile.has(filePath)) {
+            this.jsDirtyFiles.add(filePath);
+          }
+        }
         changed.push(filePath);
       }
     });
@@ -940,10 +1033,7 @@ export class HybridCompiler {
     // resource re-created under the same ID) may satisfy a template `<link rel="stylesheet">`
     // that previously failed to resolve or load.
     if (changed.length > 0) {
-      for (const ownerTs of this.unresolvedTemplateStyleFiles) {
-        this.processedFiles.delete(ownerTs);
-        this.jsDirtyFiles.add(ownerTs);
-      }
+      this.dropProcessedOutput(this.unresolvedTemplateStyleFiles);
     }
     if (this.incrementalEnabled) {
       if (resetBaseline) {
@@ -1108,6 +1198,7 @@ export class HybridCompiler {
         this.metadataByFile.clear();
         this.lastChunkByFile.clear();
         this.processedFiles.clear();
+        this.processedResourceOwners.clear();
         this.unresolvedTemplateStyleFiles.clear();
         this.analysisDiagnosticsBySource.clear();
         this.processedDiagnosticsBySource.clear();
@@ -1145,7 +1236,7 @@ export class HybridCompiler {
           this.currentProcessedFiles.delete(filePath);
           this.currentProcessErrors.delete(filePath);
           this.processedFiles.delete(filePath);
-          this.templateStyleUrlsByFile.delete(filePath);
+          this.processedResourceOwners.delete(filePath);
           this.unresolvedTemplateStyleFiles.delete(filePath);
           this.replaceDiagnostics(this.processedDiagnosticsBySource, filePath, []);
           this.recordForIncrementalEmit(fileResult, chunkContext, undefined);
@@ -1452,13 +1543,24 @@ export class HybridCompiler {
       if (!reused && result) {
         this.invalidateStaleFileAnalysis(normPath, content, boundFingerprint, chunkContext);
       }
-      processed = reused
-        ? this.adoptReused(normPath, reused)
-        : this.rememberProcessed(
-            normPath,
-            fingerprint,
-            await processFile(this, normPath, content, result || undefined, chunkContext, fileId),
+      if (reused) {
+        processed = this.adoptReused(normPath, reused);
+      } else {
+        const fresh = await processFile(
+          this,
+          normPath,
+          content,
+          result || undefined,
+          chunkContext,
+          fileId,
+        );
+        if (fresh.stylesheetDependencies?.length) {
+          fresh.stylesheetDependencies = await this.canonicalStylesheetDependencies(
+            fresh.stylesheetDependencies,
           );
+        }
+        processed = this.rememberProcessed(normPath, result, fingerprint, fresh);
+      }
       this.recordProcessedDiagnostics(normPath, processed);
       return processed;
     } catch (e) {
@@ -1511,6 +1613,21 @@ export class HybridCompiler {
     return reused;
   }
 
+  /**
+   * Maps the dependencies `transformStylesheet` reported to the analyzer's form of each path, so
+   * they match the canonical paths updates are recorded under. Virtual IDs and anything else that
+   * is not an absolute file path are kept as given: the engine would treat them as paths.
+   */
+  private async canonicalStylesheetDependencies(deps: readonly string[]): Promise<string[]> {
+    const paths = deps.filter((dep) => isAbsoluteFilePath(dep) && !this.knownVirtualFiles.has(dep));
+    if (paths.length === 0 || !this.analyzer.canonicalPaths) {
+      return Array.from(new Set(deps));
+    }
+    const canonical = await this.analyzer.canonicalPaths(paths);
+    const canonicalByPath = new Map(paths.map((dep, i) => [dep, canonical[i]]));
+    return Array.from(new Set(deps.map((dep) => canonicalByPath.get(dep) ?? dep)));
+  }
+
   /** Repeats what processing `filePath` does besides returning its output. */
   private adoptReused(filePath: string, reused: ProcessedFile): ProcessedFile {
     this.tracer.count(Counter.FilesReused);
@@ -1522,6 +1639,7 @@ export class HybridCompiler {
 
   private rememberProcessed(
     filePath: string,
+    result: nga.AnalysisResult | null | undefined,
     fingerprint: string | null,
     processed: ProcessedFile,
   ): ProcessedFile {
@@ -1530,17 +1648,40 @@ export class HybridCompiler {
       this.pendingVerification.delete(filePath);
       assertSameProcessedOutput(filePath, reusable, processed);
     }
+    const ownedResources: string[] = [];
     if (processed.referencedStyleFiles && processed.referencedStyleFiles.length > 0) {
-      this.templateStyleUrlsByFile.set(filePath, processed.referencedStyleFiles);
+      ownedResources.push(...processed.referencedStyleFiles);
       for (const styleFile of processed.referencedStyleFiles) {
         this.knownResources.add(styleFile);
       }
       for (const virtualStyleFile of processed.referencedVirtualStyleFiles ?? []) {
         this.knownVirtualFiles.add(virtualStyleFile);
       }
-    } else {
-      this.templateStyleUrlsByFile.delete(filePath);
     }
+    if (processed.stylesheetDependencies && processed.stylesheetDependencies.length > 0) {
+      ownedResources.push(...processed.stylesheetDependencies);
+      for (const dep of processed.stylesheetDependencies) {
+        this.knownResources.add(dep);
+      }
+    }
+    if (this.transformStylesheet !== undefined && result) {
+      for (const {component} of result.classes) {
+        if (!component) {
+          continue;
+        }
+        if (component.templateUrl?.resolvedPath) {
+          ownedResources.push(component.templateUrl.resolvedPath);
+        }
+        if (!this.externalRuntimeStyles) {
+          for (const styleUrl of component.styleUrls ?? []) {
+            if (!styleUrl.isMissing && styleUrl.resolvedPath) {
+              ownedResources.push(styleUrl.resolvedPath);
+            }
+          }
+        }
+      }
+    }
+    this.processedResourceOwners.set(filePath, ownedResources);
     if (processed.hasUnresolvedStyleLinks) {
       this.unresolvedTemplateStyleFiles.add(filePath);
     } else {
@@ -1671,11 +1812,12 @@ export class HybridCompiler {
     if (!this.incrementalEnabled || !result) {
       return;
     }
+    const extraResources = this.processedResourceOwners.resourcesOf(result.filePath);
     this.incremental.recordFile(
       result,
       this.fileCache.get(result.filePath)?.preparedTcbData?.boundTargetMap,
       chunkContext?.remoteScopedClasses,
-      this.templateStyleUrlsByFile.get(result.filePath),
+      extraResources,
       processed,
     );
   }
