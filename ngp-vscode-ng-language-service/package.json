@@ -155,7 +155,7 @@
   ],
   "main": "./dist/client/extension.js",
   "scripts": {
-    "build:wasm": "bazel build //packages/compiler-cli/preprocessor/ng-analyze:wasm",
+    "build:wasm": "bazel build //packages/compiler/preprocessor/ng-analyze:wasm",
     "compile": "tsc -p client --noEmit && tsc -p server --noEmit && node build.js",
     "typecheck": "tsc -p client --noEmit && tsc -p server --noEmit",
     "test": "pnpm run compile && node e2e/build-tests.js && node e2e/runTests.js"
@@ -172,7 +172,7 @@
     "@types/jasmine": "^7.0.0",
     "@types/node": "^20.14.8",
     "@types/vscode": "^1.74.3",
-    "@vscode/test-electron": "^3.1.0",
+    "@vscode/test-electron": "^4.0.0",
     "esbuild": "^0.28.0",
     "jasmine": "^7.0.0",
     "typescript": "5.9.3"

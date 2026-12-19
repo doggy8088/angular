@@ -30,7 +30,7 @@ import {
   type NgpTypeCheckingConfig,
   type WasmHostFs,
   type WasmInner,
-} from '../../../../preprocessor/api';
+} from '../../../../../compiler/preprocessor/api';
 import {exitCodeFromResult} from '../../../perform_compile';
 import {verifySupportedTypeScriptVersion} from '../../../typescript_support';
 import {CompilerOptions, CustomTransformers, UNKNOWN_ERROR_CODE} from '../../../transformers/api';
@@ -139,15 +139,15 @@ export function resolveNgpWasmBinding(): string {
     const candidates = [
       path.join(
         runfilesDir,
-        '_main/packages/compiler-cli/preprocessor/ng-analyze/ng_analyze_wasm/ng_analyze_wasm.js',
+        '_main/packages/compiler/preprocessor/ng-analyze/ng_analyze_wasm/ng_analyze_wasm.js',
       ),
       path.join(
         runfilesDir,
-        'angular/packages/compiler-cli/preprocessor/ng-analyze/ng_analyze_wasm/ng_analyze_wasm.js',
+        'angular/packages/compiler/preprocessor/ng-analyze/ng_analyze_wasm/ng_analyze_wasm.js',
       ),
       path.join(
         runfilesDir,
-        'packages/compiler-cli/preprocessor/ng-analyze/ng_analyze_wasm/ng_analyze_wasm.js',
+        'packages/compiler/preprocessor/ng-analyze/ng_analyze_wasm/ng_analyze_wasm.js',
       ),
     ];
     for (const c of candidates) {
@@ -159,11 +159,11 @@ export function resolveNgpWasmBinding(): string {
   const relativeCandidates = [
     path.resolve(
       process.cwd(),
-      '../../packages/compiler-cli/preprocessor/ng-analyze/ng_analyze_wasm/ng_analyze_wasm.js',
+      '../../packages/compiler/preprocessor/ng-analyze/ng_analyze_wasm/ng_analyze_wasm.js',
     ),
     path.resolve(
       process.cwd(),
-      'dist/bin/packages/compiler-cli/preprocessor/ng-analyze/ng_analyze_wasm/ng_analyze_wasm.js',
+      'dist/bin/packages/compiler/preprocessor/ng-analyze/ng_analyze_wasm/ng_analyze_wasm.js',
     ),
   ];
   for (const c of relativeCandidates) {
@@ -617,7 +617,6 @@ export function performNgpCompilationSync(params: {
         legacyOptionalChaining: Boolean(rawOpts['legacyOptionalChaining']),
         isClosureCompilerEnabled,
         emitDeclarationOnly,
-        externalRuntimeStyles: Boolean(rawOpts['externalRuntimeStyles']),
         onlyExplicitDeferDependencyImports: Boolean(rawOpts['onlyExplicitDeferDependencyImports']),
         enableTemplateSourceLocations: Boolean(rawOpts['enableTemplateSourceLocations']),
         onlyPublishPublicTypingsForNgModules: Boolean(
@@ -1711,6 +1710,20 @@ export function createNgpBoundTemplate(
   };
 }
 
+export interface NgpTestCompiler {
+  getOptionDiagnostics(): ts.Diagnostic[];
+  getDiagnosticsForFile(file: ts.SourceFile): ts.Diagnostic[];
+  getComponentsWithTemplateFile(templateFilePath: string): ReadonlySet<DeclarationNode>;
+  getComponentsWithStyleFile(styleFilePath: string): ReadonlySet<DeclarationNode>;
+  getDirectiveResources(decl: DeclarationNode): {
+    template: {path: AbsoluteFsPath; expression: ts.Expression} | null;
+    styles: Set<{path: AbsoluteFsPath; expression: ts.Expression}>;
+    hostBindings: Set<unknown>;
+  } | null;
+  getResourceDependencies(file: ts.SourceFile): string[];
+  applyResourceChange(): any;
+}
+
 /**
  * Creates an NGP-backed compiler instance for `NgCompiler` core unit tests (`compiler_spec.ts`).
  */
@@ -1719,7 +1732,7 @@ export function createNgpTestCompiler(
   inputFiles: readonly string[],
   options: CompilerOptions,
   program: ts.Program,
-) {
+): NgpTestCompiler {
   let currentResult!: NgpCompilationResult;
   const metadataByFile = new Map<
     AbsoluteFsPath,

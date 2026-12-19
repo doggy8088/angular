@@ -249,10 +249,23 @@ providers: [
 
 ### 停用自動產生 srcset
 
-若要停用單一圖片的 srcset 產生，你可以在圖片上加入 `disableOptimizedSrcset` 屬性：
+若要停用單一圖片的 srcset 產生，請在圖片上加入 `disableOptimizedSrcset` 屬性：
 
 ```html
 <img ngSrc="about.jpg" disableOptimizedSrcset />
+```
+
+你也可以把 `disableOptimizedSrcset` 與預先定義的 `[srcset]` 繫結搭配使用，例如後端回傳預先簽署的圖片 URL 時。`NgOptimizedImage` 會把 `[srcset]` 的值直接傳給 `<img>` 元素，並在伺服器端為 `priority` 圖片產生的 preload `<link>` 標籤中，將它用作 `imagesrcset`：
+
+```html
+<img
+  [ngSrc]="image.src"
+  [srcset]="image.srcset"
+  disableOptimizedSrcset
+  sizes="100vw"
+  priority
+  fill
+/>
 ```
 
 ### 停用圖片延遲載入
