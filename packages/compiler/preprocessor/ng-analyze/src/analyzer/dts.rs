@@ -7,7 +7,7 @@ use crate::{ClassType, HostDirectiveBinding, InputMetadata, OutputMetadata};
 use super::imports::{FileExportInfo, LocalExportAlias, ReexportInfo, WildcardExport};
 use super::utils::{
     collect_ng_field_directive_interfaces, extract_class_body_type_check_meta,
-    extract_property_key, extract_type_parameters,
+    extract_property_key, extract_type_parameters, js_str_to_string_lossy,
 };
 use oxc_ast_visit::utf8_to_utf16::Utf8ToUtf16;
 
@@ -136,7 +136,7 @@ pub fn analyze_dts<'a>(
                     named_exports.push(ReexportInfo {
                         exported_name: spec.exported.name().to_string(),
                         local_name: spec.local.name().to_string(),
-                        source: export.source.value.to_string(),
+                        source: js_str_to_string_lossy(export.source.value).into_owned(),
                         // `export … from` in a `.d.ts` forwards the symbol without
                         // binding it here.
                         binds_locally: false,
@@ -153,13 +153,13 @@ pub fn analyze_dts<'a>(
                     named_exports.push(ReexportInfo {
                         exported_name: exported.name().to_string(),
                         local_name: "*".to_string(),
-                        source: decl.source.value.to_string(),
+                        source: js_str_to_string_lossy(decl.source.value).into_owned(),
                         binds_locally: false,
                         is_type: decl.export_kind.is_type(),
                     });
                 } else {
                     wildcards.push(WildcardExport {
-                        source: decl.source.value.to_string(),
+                        source: js_str_to_string_lossy(decl.source.value).into_owned(),
                         is_type: decl.export_kind.is_type(),
                     });
                 }
@@ -890,7 +890,7 @@ fn extract_string_from_type_argument(
     let TSLiteral::StringLiteral(s) = &lit.literal else {
         return None;
     };
-    Some(s.value.to_string())
+    Some(js_str_to_string_lossy(s.value).into_owned())
 }
 
 /// Extract `ngContentSelectors` from position 7 (index 6) of `ɵɵComponentDeclaration`.
@@ -913,7 +913,7 @@ fn extract_ng_content_selectors_from_type(
         let TSLiteral::StringLiteral(s) = &lit.literal else {
             continue;
         };
-        selectors.push(s.value.to_string());
+        selectors.push(js_str_to_string_lossy(s.value).into_owned());
     }
     Some(selectors)
 }
@@ -933,7 +933,7 @@ fn extract_export_as_from_type(
         let TSLiteral::StringLiteral(s) = &lit.literal else {
             continue;
         };
-        exports.push(s.value.to_string());
+        exports.push(js_str_to_string_lossy(s.value).into_owned());
     }
     if !exports.is_empty() {
         return Some(exports);
@@ -975,7 +975,7 @@ fn extract_inputs_map(ts_type: &TSType) -> Vec<InputMetadata> {
         if let Some(type_ann) = &prop.type_annotation {
             if let TSType::TSLiteralType(lit_type) = &type_ann.type_annotation {
                 if let TSLiteral::StringLiteral(s) = &lit_type.literal {
-                    binding_property_name = s.value.to_string();
+                    binding_property_name = js_str_to_string_lossy(s.value).into_owned();
                 }
             } else if let TSType::TSTypeLiteral(obj_type) = &type_ann.type_annotation {
                 // { alias: "aliasName", required: true, isSignal: true }
@@ -995,7 +995,8 @@ fn extract_inputs_map(ts_type: &TSType) -> Vec<InputMetadata> {
                                     {
                                         if let TSLiteral::StringLiteral(s) = &inner_lit_type.literal
                                         {
-                                            binding_property_name = s.value.to_string();
+                                            binding_property_name =
+                                                js_str_to_string_lossy(s.value).into_owned();
                                         }
                                     }
                                 }
@@ -1082,7 +1083,7 @@ fn extract_outputs_map(ts_type: &TSType) -> Vec<OutputMetadata> {
                 if let Some(type_ann) = &prop.type_annotation {
                     if let TSType::TSLiteralType(lit_type) = &type_ann.type_annotation {
                         if let TSLiteral::StringLiteral(s) = &lit_type.literal {
-                            binding_property_name = s.value.to_string();
+                            binding_property_name = js_str_to_string_lossy(s.value).into_owned();
                         }
                     }
                 }
@@ -1161,7 +1162,7 @@ fn extract_string_literal_from_type_annotation(
     let TSLiteral::StringLiteral(s) = &lit_type.literal else {
         return None;
     };
-    Some(s.value.to_string())
+    Some(js_str_to_string_lossy(s.value).into_owned())
 }
 
 struct ExtractedHostDirectiveTarget {
@@ -1642,6 +1643,44 @@ export declare class FormField<T> {
     static ɵdir: i0.ɵɵDirectiveDeclaration<FormField<any>, "[formField]", never, { "formField": { "alias": "formField"; "required": true; "isSignal": true; }; }, {}, never, never, true, never>;
 }
 export interface FormField<T> {
+    readonly [ɵNgFieldDirective]: true;
+}
+export declare class NotAField {
+    static ɵdir: i0.ɵɵDirectiveDeclaration<NotAField, "[notAField]", never, {}, {}, never, never, true, never>;
+}
+"#;
+        let result = run_analyze_dts(source);
+        let find_class = |name: &str| {
+            result
+                .classes
+                .iter()
+                .find(|c| c.class_name.as_deref() == Some(name))
+                .unwrap()
+        };
+        let find_registration = |name: &str| {
+            result
+                .registrations
+                .iter()
+                .find(|r| r.class_name == name)
+                .unwrap()
+        };
+
+        assert!(find_class("FormField").has_ng_field_directive);
+        assert!(find_registration("FormField").has_ng_field_directive);
+
+        assert!(!find_class("NotAField").has_ng_field_directive);
+        assert!(!find_registration("NotAField").has_ng_field_directive);
+    }
+
+    #[test]
+    fn test_ng_field_directive_on_default_exported_merged_interface_propagates_to_registration() {
+        let source = r#"
+import * as i0 from "@angular/core";
+declare const ɵNgFieldDirective: unique symbol;
+export default class FormField<T> {
+    static ɵdir: i0.ɵɵDirectiveDeclaration<FormField<any>, "[formField]", never, { "formField": { "alias": "formField"; "required": true; "isSignal": true; }; }, {}, never, never, true, never>;
+}
+export default interface FormField<T> {
     readonly [ɵNgFieldDirective]: true;
 }
 export declare class NotAField {

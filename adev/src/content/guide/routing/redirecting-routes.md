@@ -146,7 +146,7 @@ import {Router, RedirectCommand} from '@angular/router';
 
 @Component({
   selector: 'app-account',
-  template: `<p>Account Details</p>`,
+  template: `<p>Account: {{ accountData.value()?.name }}</p>`,
 })
 export class AccountPage {
   private router = inject(Router);
@@ -155,7 +155,7 @@ export class AccountPage {
     loader: async () => {
       const response = await fetch('/api/account');
       if (response.status === 401) {
-        // Automatically redirects to /login when unauthorized
+        // Redirects to /login once the template reads `accountData.value()`
         throw new RedirectCommand(this.router.parseUrl('/login'));
       }
       return response.json();
@@ -165,6 +165,8 @@ export class AccountPage {
 ```
 
 當 `RedirectCommand` 在路由元件的建構函式、生命週期鉤子或路由資源載入器中被擲出時，Angular 路由器會攔截這個指令，並自動將導覽派送到目標 URL。
+
+IMPORTANT: 元件的 `resource()` 會儲存其載入器擲出的錯誤，並在讀取 `value()` 時將它擲出，因此只有範本有讀取該值時才會發生重新導向。若先檢查 `hasValue()`，就能避免重新導向，因為它對失敗的 resource 會回傳 `false`。元件渲染期間觸發的重新導向還需要 [`withErrorBoundaries()`](/guide/routing/error-boundaries#global-error-boundary-configuration)。
 
 ## 後續步驟
 

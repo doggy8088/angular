@@ -138,7 +138,7 @@ import {Router, RedirectCommand} from '@angular/router';
 
 @Component({
   selector: 'app-user-profile',
-  template: `...`,
+  template: `<p>Name: {{ userData.value()?.name }}</p>`,
 })
 export class UserProfile {
   private router = inject(Router);
@@ -147,7 +147,7 @@ export class UserProfile {
     loader: async () => {
       const response = await fetch('/api/user');
       if (response.status === 401) {
-        // Automatically redirects to /login when unauthorized
+        // Redirects to /login once the template reads `userData.value()`
         throw new RedirectCommand(this.router.parseUrl('/login'));
       }
       return response.json();
@@ -155,6 +155,8 @@ export class UserProfile {
   });
 }
 ```
+
+元件的 `resource()` 會儲存其載入器擲出的錯誤，並在讀取 `value()` 時將它擲出，因此只有範本有讀取該值時才會發生重新導向。若先檢查 `hasValue()`，就能避免重新導向，因為它對失敗的 resource 會回傳 `false`。
 
 當 `RedirectCommand` 被擲出時：
 
@@ -167,7 +169,7 @@ NOTE: 若 `RedirectCommand` 被擲出、且未設定 `errorComponent`，路由�
 
 了解**檢視層錯誤**與**導覽管線錯誤**之間的區別很有幫助：
 
-- **檢視層錯誤（錯誤邊界）**：發生在元件建構函式、依賴注入、生命週期鉤子（`ngOnInit`）、範本運算式與元件 `resource()` 載入器內部。這些錯誤會被 `RouterOutlet` 攔截，並顯示 `errorComponent`。
+- **檢視層錯誤（錯誤邊界）**：發生在元件建構函式、依賴注入、生命週期鉤子（`ngOnInit`）與範本運算式內部，包括讀取失敗的 `resource()` 的 `value()`。這些錯誤會被 `RouterOutlet` 攔截，並顯示 `errorComponent`。
 - **導覽管線錯誤（`NavigationError`）**：發生在路由啟用之前，例如失敗的 `canActivate`／`canMatch` 守衛或路由 `resolve` 資料函式。這些錯誤會在到達出口之前中止導覽轉換，並可使用 `withNavigationErrorHandler` 自訂。
 
 NOTE: 當錯誤邊界顯示 `errorComponent` 時，為該路由設定的 `canDeactivate` 守衛會在離開時執行。守衛會以其 `component` 參數接收使用中的 `errorComponent` 執行個體。若你的守衛會存取元件特有的屬性或方法，請驗證元件型別，或安全地處理錯誤元件執行個體。

@@ -194,6 +194,9 @@ fn test_collect_ng_field_directive_interfaces() {
     export interface ExportedField<T> {
         readonly [ɵNgFieldDirective]: true;
     }
+    export default interface DefaultExportedField<T> {
+        readonly [ɵNgFieldDirective]: true;
+    }
     interface LocalField {
         [ɵNgFieldDirective]: true;
     }
@@ -212,6 +215,7 @@ fn test_collect_ng_field_directive_interfaces() {
 
     let names = collect_ng_field_directive_interfaces(&ret.program);
     assert!(names.contains("ExportedField"));
+    assert!(names.contains("DefaultExportedField"));
     assert!(names.contains("LocalField"));
     assert!(!names.contains("NonComputed"));
     assert!(!names.contains("OtherInterface"));
@@ -883,4 +887,24 @@ fn test_extract_control_create() {
             pass_through_input: None,
         })
     );
+}
+
+#[test]
+fn test_js_str_to_string_lossy() {
+    let allocator = Allocator::default();
+    let source = r#""a\uFFFDb"; "a\uD83D\uDE00b"; "a\uD83Db"; "a\uDE00b";"#;
+    let ret = Parser::new(&allocator, source, SourceType::default()).parse();
+    let values: Vec<_> = ret
+        .program
+        .directives
+        .iter()
+        .map(|directive| js_str_to_string_lossy(directive.expression.value))
+        .collect();
+
+    // Well-formed values, including surrogate pairs, are borrowed unchanged.
+    assert!(matches!(&values[0], Cow::Borrowed("a\u{FFFD}b")));
+    assert!(matches!(&values[1], Cow::Borrowed("a\u{1F600}b")));
+    // Lone surrogates are replaced with U+FFFD.
+    assert_eq!(values[2], "a\u{FFFD}b");
+    assert_eq!(values[3], "a\u{FFFD}b");
 }
