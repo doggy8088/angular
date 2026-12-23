@@ -18,7 +18,7 @@ import {
 import ts from 'typescript';
 import {applyImportManagerChanges} from '../../utils/tsurge/helpers/apply_import_manager';
 import {MigrationConfig} from './types';
-import {getImportSpecifiers} from '../../utils/typescript/imports';
+import {getImportSpecifier, getImportSpecifiers} from '../../utils/typescript/imports';
 import {
   ImportManager,
   PartialEvaluator,
@@ -48,7 +48,8 @@ export function migrateNgClassBindings(
       migrated: template,
       changed: false,
       replacementCount: 0,
-      canRemoveNgClass: true,
+      // A template that can't be parsed may still use `NgClass`.
+      canRemoveNgClass: parsed.tree !== undefined,
       canRemoveCommonModule: false,
     };
   }
@@ -87,6 +88,7 @@ export function createNgClassImportsArrayRemoval(
   file: ProjectFile,
   typeChecker: ts.TypeChecker,
   removeCommonModule: boolean,
+  removedElements: Set<ts.Node>,
 ): Replacement | null {
   const reflector = new TypeScriptReflectionHost(typeChecker);
   const evaluator = new PartialEvaluator(reflector, typeChecker, null);
@@ -134,9 +136,10 @@ export function createNgClassImportsArrayRemoval(
   }
 
   const importsArray = importsProperty.initializer;
-  const elementsToRemove = new Set<string>([ngClassStr]);
+  const sourceFile = classNode.getSourceFile();
+  const elementsToRemove = new Set<string>([getLocalImportName(sourceFile, ngClassStr)]);
   if (removeCommonModule) {
-    elementsToRemove.add(commonModuleImportsStr);
+    elementsToRemove.add(getLocalImportName(sourceFile, commonModuleImportsStr));
   }
 
   const originalElements = importsArray.elements;
@@ -146,6 +149,12 @@ export function createNgClassImportsArrayRemoval(
 
   if (filteredElements.length === originalElements.length) {
     return null; // No changes needed.
+  }
+
+  for (const element of originalElements) {
+    if (!filteredElements.includes(element)) {
+      removedElements.add(element);
+    }
   }
 
   // If the array becomes empty, remove the entire `imports` property.
@@ -203,6 +212,34 @@ function getPropertyRemovalRange(property: ts.ObjectLiteralElementLike): {
   }
 
   return {start: properties[propertyIndex - 1].getEnd(), end: property.getEnd()};
+}
+
+/**
+ * Whether a symbol imported from `@angular/common` is still referenced in a file, other than by
+ * its import and by the given references, which are being removed.
+ */
+export function isCommonSymbolReferenced(
+  sourceFile: ts.SourceFile,
+  exportName: string,
+  removedReferences: ReadonlySet<ts.Node>,
+): boolean {
+  const localName = getLocalImportName(sourceFile, exportName);
+  const visit = (node: ts.Node): boolean => {
+    if (ts.isImportDeclaration(node)) {
+      return false;
+    }
+    if (ts.isIdentifier(node) && node.text === localName) {
+      return !removedReferences.has(node);
+    }
+    return ts.forEachChild(node, visit) ?? false;
+  };
+
+  return visit(sourceFile);
+}
+
+/** Gets the name under which a symbol from `@angular/common` is imported, e.g. if it's aliased. */
+function getLocalImportName(sourceFile: ts.SourceFile, exportName: string): string {
+  return getImportSpecifier(sourceFile, commonModuleStr, exportName)?.name.text ?? exportName;
 }
 
 export function calculateImportReplacements(
@@ -295,6 +332,29 @@ export class NgClassCollector extends RecursiveVisitor {
       return;
     }
 
+    // Unlike `NgClass`, which adds its classes on top of the element's other classes, a second
+    // `class` attribute or `[class]` binding on the same element replaces the first one. Bindings
+    // that would end up next to one of those are therefore left as they are. Note that an
+    // interpolated `class` attribute (e.g. `class="base {{extra}}"`) is compiled into a `[class]`
+    // binding as well.
+    const hasClassAttribute = element.attrs.some((attr) => attr.name === 'class');
+    const hasClassBinding = element.attrs.some(
+      (attr) =>
+        attr.name === '[class]' ||
+        attr.name === 'bind-class' ||
+        (attr.name === 'class' && attr.value.includes('{{')),
+    );
+
+    // Names of the classes that already have a `[class.name]` binding on the element. Migrating
+    // a binding to one of those names would produce two bindings to the same class.
+    const boundClassNames = new Set<string>();
+    for (const attr of element.attrs) {
+      const match = /^(?:\[class\.(.+)\]|bind-class\.(.+))$/.exec(attr.name);
+      if (match) {
+        boundClassNames.add(match[1] ?? match[2]);
+      }
+    }
+
     for (const attr of element.attrs) {
       if (attr.name === '[ngClass]' && attr.valueSpan) {
         const expr = this.originalTemplate.slice(
@@ -307,6 +367,10 @@ export class NgClassCollector extends RecursiveVisitor {
         const staticLiteral = tryParseStaticStringOrArrayLiteral(expr);
 
         if (staticLiteral !== null) {
+          if (hasClassBinding) {
+            this.skippedNgClassCount++;
+            continue;
+          }
           this.replacements.push({
             start: attr.sourceSpan.start.offset,
             end: attr.sourceSpan.end.offset,
@@ -325,6 +389,8 @@ export class NgClassCollector extends RecursiveVisitor {
         const {bindings: staticMatch, hasSpaceSeparatedKeys} = parseResult;
 
         let replacement: string;
+        // Classes that get their own `[class.name]` binding in the replacement.
+        let separatelyBoundClassNames: string[] = [];
 
         if (staticMatch.length === 0) {
           replacement = '[class]=""';
@@ -336,6 +402,7 @@ export class NgClassCollector extends RecursiveVisitor {
           } else {
             // Normal single condition: use [class.className]="condition"
             replacement = buildAttribute(`[class.${key}]`, value);
+            separatelyBoundClassNames = [key];
           }
         } else {
           // Multiple bindings. If any original key contained spaces, [class]="{...}" object
@@ -357,6 +424,7 @@ export class NgClassCollector extends RecursiveVisitor {
               replacement = staticMatch
                 .map(({key, value}) => buildAttribute(`[class.${key}]`, value))
                 .join(' ');
+              separatelyBoundClassNames = expandedKeys;
             } else {
               // Cannot produce valid [class]="..." output — leave binding as-is.
               this.skippedNgClassCount++;
@@ -368,6 +436,14 @@ export class NgClassCollector extends RecursiveVisitor {
           }
         }
 
+        if (
+          (hasClassBinding && replacement.startsWith('[class]=')) ||
+          separatelyBoundClassNames.some((name) => boundClassNames.has(name))
+        ) {
+          this.skippedNgClassCount++;
+          continue;
+        }
+
         this.replacements.push({
           start: attr.sourceSpan.start.offset,
           end: attr.sourceSpan.end.offset,
@@ -377,6 +453,10 @@ export class NgClassCollector extends RecursiveVisitor {
       }
 
       if (attr.name === 'ngClass' && attr.value) {
+        if (hasClassAttribute) {
+          this.skippedNgClassCount++;
+          continue;
+        }
         this.replacements.push({
           start: attr.sourceSpan.start.offset,
           end: attr.sourceSpan.end.offset,

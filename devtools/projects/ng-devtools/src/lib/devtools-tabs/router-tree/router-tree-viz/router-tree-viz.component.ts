@@ -19,7 +19,11 @@ import {
 } from '@angular/core';
 import {Route} from '../../../../../../protocol';
 
-import {SvgD3Node, TreeVisualizerConfig} from '../../../shared/tree-visualizer/tree-visualizer';
+import {
+  SvgD3Node,
+  TreeNodeEqualityFn,
+  TreeVisualizerConfig,
+} from '../../../shared/tree-visualizer/tree-visualizer';
 import {TreeVisualizerComponent} from '../../../shared/tree-visualizer/tree-visualizer.component';
 import {
   findRoute,
@@ -59,6 +63,8 @@ export class RouterTreeVizComponent {
       return null;
     },
   );
+
+  protected readonly nodeEqualityFn: TreeNodeEqualityFn<RouterTreeNode> = (a, b) => a.id === b.id;
 
   constructor() {
     afterRenderEffect({

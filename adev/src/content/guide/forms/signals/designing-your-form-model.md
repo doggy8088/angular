@@ -98,14 +98,16 @@ interface PasswordChangeData {
 
 例如，想像一個飲料訂購表單，有一個 `size` 欄位（6 入、12 入或 24 入包裝）與一個 `quantity` 欄位。UI 用下拉選單（`<select>`）選尺寸，用數字輸入（`<input type="number">`）填數量。
 
-雖然尺寸選項看起來是數字，但 `<select>` 元素處理的是字串值，所以 `size` 應塑模為字串。另一方面，`<input type="number">` 處理的是數字，所以 `quantity` 可以塑模為數字。清空數字輸入會把值設為 `null`，因此型別中要包含 `null`。
+這兩個控制項處理的都是數字，所以 `size` 與 `quantity` 都可以塑模為數字。當欄位的值是數字或 `null` 時，Signal Forms 會自動把所選選項的值轉換為數字。選取空選項（`<option value="">`）或清空數字輸入會把值設為 `null`，因此型別中要包含 `null`。
 
 ```ts {prefer, header: 'Appropriate data types for the bound UI controls'}
 interface BeverageOrderFormModel {
-  size: string; // Bound to: <select> (option values: "6", "12", "24")
+  size: number | null; // Bound to: <select> (option values: "", "6", "12", "24")
   quantity: number | null; // Bound to: <input type="number">
 }
 ```
+
+如果選項值是文字，例如 `"small"` 與 `"large"`，請改把欄位塑模為字串。`<select>` 不支援把字串與數字或 `null` 混在一起的型別，例如 `string | null`。
 
 ### 避免 `undefined` {#avoid-undefined}
 
@@ -164,9 +166,9 @@ createAccountForm = form<CreateAccountFormModel>(
 用這個表示方式，我們需要的所有子欄位都存在，也能在範本中用 `[formField]` 指令綁定它們。
 
 ```html
-First: <input [formField]="createAccountForm.name.first" />
-Last: <input [formField]="createAccountForm.name.last" />
-Username: <input [formField]="createAccountForm.username" />
+First: <input [formField]="createAccountForm.name.first" /> Last:
+<input [formField]="createAccountForm.name.last" /> Username:
+<input [formField]="createAccountForm.username" />
 ```
 
 #### 條件式隱藏或不可用的欄位
@@ -178,22 +180,19 @@ Name: <input type="text" />
 
 <section>
   <h2>Payment Info</h2>
-  <input type="radio" /> Credit Card
-  @if (/* credit card selected */) {
-    <section>
-      Card Number
-      <input type="text" /> Security Code
-      <input type="text" /> Expiration
-      <input type="text" />
-    </section>
+  <input type="radio" /> Credit Card @if (/* credit card selected */) {
+  <section>
+    Card Number
+    <input type="text" /> Security Code <input type="text" /> Expiration
+    <input type="text" />
+  </section>
   }
-  <input type="radio" /> Bank Account
-  @if (/* bank account selected */) {
-    <section>
-      Account Number
-      <input type="text" /> Routing Number
-      <input type="text" />
-    </section>
+  <input type="radio" /> Bank Account @if (/* bank account selected */) {
+  <section>
+    Account Number
+    <input type="text" /> Routing Number
+    <input type="text" />
+  </section>
   }
 </section>
 ```

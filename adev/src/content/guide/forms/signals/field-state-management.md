@@ -617,7 +617,7 @@ export class Order {
 
 隱藏欄位不參與驗證，因此即使隱藏欄位本身無效，表單仍可送出。
 
-### 追蹤陣列欄位的值
+### 追蹤陣列欄位的值 {#tracking-values-for-array-fields}
 
 在 Signal Forms 中，走訪一組欄位的 `@for` 區塊，應該依欄位身分來追蹤。
 

@@ -239,6 +239,146 @@ describe('NgClass migration', () => {
     expect(content).toContain("import {NgClass} from '@angular/common';");
   });
 
+  it('should preserve the NgClass import when it is referenced outside of a component', async () => {
+    writeFile(
+      '/app.component.ts',
+      `
+        import {Component, Directive, NgModule} from '@angular/core';
+        import {NgClass} from '@angular/common';
+
+        @Component({
+          imports: [NgClass],
+          template: \`<div [ngClass]="{ active: isActive }"></div>\`,
+        })
+        export class Cmp {
+          isActive = true;
+        }
+
+        @Directive({selector: '[highlight]', hostDirectives: [NgClass]})
+        export class Highlight {}
+
+        @NgModule({exports: [NgClass]})
+        export class SharedModule {}
+      `,
+    );
+
+    await runMigration();
+
+    const content = tree.readContent('/app.component.ts');
+
+    expect(content).toContain('[class.active]="isActive"');
+    expect(content).not.toContain('imports: [NgClass]');
+    expect(content).toContain('hostDirectives: [NgClass]');
+    expect(content).toContain('@NgModule({exports: [NgClass]})');
+    expect(content).toContain("import {NgClass} from '@angular/common';");
+  });
+
+  it('should preserve the NgClass import of a component whose template cannot be parsed', async () => {
+    writeFile(
+      '/app.component.ts',
+      `
+        import {Component} from '@angular/core';
+        import {NgClass} from '@angular/common';
+
+        @Component({
+          selector: 'migrated',
+          imports: [NgClass],
+          template: \`<div [ngClass]="{ active: isActive }"></div>\`,
+        })
+        export class Migrated {
+          isActive = true;
+        }
+
+        @Component({
+          selector: 'invalid',
+          imports: [NgClass],
+          template: \`<div [ngClass]="dynamicVar"></span>\`,
+        })
+        export class Invalid {
+          dynamicVar = 'class-a';
+        }
+      `,
+    );
+
+    await runMigration();
+
+    const content = tree.readContent('/app.component.ts');
+    const invalidIndex = content.indexOf("selector: 'invalid'");
+    const migratedSection = content.slice(0, invalidIndex);
+    const invalidSection = content.slice(invalidIndex);
+
+    expect(migratedSection).toContain('[class.active]="isActive"');
+    expect(migratedSection).not.toContain('imports:');
+
+    expect(invalidSection).toContain('imports: [NgClass]');
+    expect(invalidSection).toContain('template: `<div [ngClass]="dynamicVar"></span>`');
+
+    expect(content).toContain("import {NgClass} from '@angular/common';");
+  });
+
+  it('should preserve the CommonModule import when it is referenced outside of a component', async () => {
+    writeFile(
+      '/app.component.ts',
+      `
+        import {Component, NgModule} from '@angular/core';
+        import {CommonModule} from '@angular/common';
+
+        @Component({
+          imports: [CommonModule],
+          template: \`<div [ngClass]="{ active: isActive }"></div>\`,
+        })
+        export class Cmp {
+          isActive = true;
+        }
+
+        @NgModule({imports: [CommonModule], exports: [CommonModule]})
+        export class SharedModule {}
+      `,
+    );
+
+    await runMigration();
+
+    const content = tree.readContent('/app.component.ts');
+
+    const componentSection = content.slice(0, content.indexOf('@NgModule'));
+
+    expect(componentSection).toContain('[class.active]="isActive"');
+    expect(componentSection).not.toContain('imports:');
+    expect(content).toContain('@NgModule({imports: [CommonModule], exports: [CommonModule]})');
+    expect(content).toContain("import {CommonModule} from '@angular/common';");
+  });
+
+  it('should handle an aliased NgClass import', async () => {
+    writeFile(
+      '/app.component.ts',
+      `
+        import {Component, NgModule} from '@angular/core';
+        import {NgClass as MyNgClass} from '@angular/common';
+
+        @Component({
+          selector: 'migrated',
+          imports: [MyNgClass],
+          template: \`<div [ngClass]="{ active: isActive }"></div>\`,
+        })
+        export class Cmp {
+          isActive = true;
+        }
+
+        @NgModule({exports: [MyNgClass]})
+        export class SharedModule {}
+      `,
+    );
+
+    await runMigration();
+
+    const content = tree.readContent('/app.component.ts');
+
+    expect(content).toContain('[class.active]="isActive"');
+    expect(content).not.toContain('imports: [MyNgClass]');
+    expect(content).toContain('@NgModule({exports: [MyNgClass]})');
+    expect(content).toContain("import {NgClass as MyNgClass} from '@angular/common';");
+  });
+
   describe('No change cases', () => {
     it('should not change static HTML elements', async () => {
       writeFile(
@@ -877,6 +1017,145 @@ describe('NgClass migration', () => {
   });
 
   describe('Non-migratable and edge cases', () => {
+    it('should not migrate a static ngClass on an element that has a class attribute', async () => {
+      writeFile(
+        '/app.component.ts',
+        `
+        import {Component} from '@angular/core';
+        import {NgClass} from '@angular/common';
+        @Component({
+        imports: [NgClass],
+        template: \`
+          <div class="base" ngClass="extra"></div>
+        \` })
+        export class Cmp {}
+      `,
+      );
+
+      await runMigration();
+
+      const content = tree.readContent('/app.component.ts');
+      expect(content).toContain(`<div class="base" ngClass="extra"></div>`);
+      expect(content).toContain('imports: [NgClass]');
+      expect(content).toContain(`import {NgClass} from '@angular/common';`);
+    });
+
+    it('should not migrate [ngClass] to [class] on an element that has a [class] binding', async () => {
+      writeFile(
+        '/app.component.ts',
+        `
+        import {Component} from '@angular/core';
+        import {NgClass} from '@angular/common';
+        @Component({
+        imports: [NgClass],
+        template: \`
+          <div [class]="classes" [ngClass]="'first second'"></div>
+          <div [class]="classes" [ngClass]="['first', 'second']"></div>
+          <div [class]="classes" [ngClass]="{first: a, second: b}"></div>
+          <div [class]="classes" [ngClass]="{}"></div>
+        \` })
+        export class Cmp {}
+      `,
+      );
+
+      await runMigration();
+
+      const content = tree.readContent('/app.component.ts');
+      expect(content).toContain(`<div [class]="classes" [ngClass]="'first second'"></div>`);
+      expect(content).toContain(`<div [class]="classes" [ngClass]="['first', 'second']"></div>`);
+      expect(content).toContain(`<div [class]="classes" [ngClass]="{first: a, second: b}"></div>`);
+      expect(content).toContain(`<div [class]="classes" [ngClass]="{}"></div>`);
+      expect(content).toContain('imports: [NgClass]');
+      expect(content).toContain(`import {NgClass} from '@angular/common';`);
+    });
+
+    it('should not migrate [ngClass] to [class] on an element with an interpolated class attribute or a bind-class binding', async () => {
+      writeFile(
+        '/app.component.ts',
+        `
+        import {Component} from '@angular/core';
+        import {NgClass} from '@angular/common';
+        @Component({
+        imports: [NgClass],
+        template: \`
+          <div class="base {{ extra }}" [ngClass]="'first second'"></div>
+          <div class="base {{ extra }}" [ngClass]="{first: a, second: b}"></div>
+          <div bind-class="classes" [ngClass]="['first', 'second']"></div>
+          <div bind-class="classes" [ngClass]="{first: a, second: b}"></div>
+        \` })
+        export class Cmp {}
+      `,
+      );
+
+      await runMigration();
+
+      const content = tree.readContent('/app.component.ts');
+      expect(content).toContain(`<div class="base {{ extra }}" [ngClass]="'first second'"></div>`);
+      expect(content).toContain(
+        `<div class="base {{ extra }}" [ngClass]="{first: a, second: b}"></div>`,
+      );
+      expect(content).toContain(`<div bind-class="classes" [ngClass]="['first', 'second']"></div>`);
+      expect(content).toContain(
+        `<div bind-class="classes" [ngClass]="{first: a, second: b}"></div>`,
+      );
+      expect(content).toContain('imports: [NgClass]');
+      expect(content).toContain(`import {NgClass} from '@angular/common';`);
+    });
+
+    it('should not migrate [ngClass] into a binding to a class that is already bound on the element', async () => {
+      writeFile(
+        '/app.component.ts',
+        `
+        import {Component} from '@angular/core';
+        import {NgClass} from '@angular/common';
+        @Component({
+        imports: [NgClass],
+        template: \`
+          <div [class.first]="a" [ngClass]="{first: b}"></div>
+          <div bind-class.first="a" [ngClass]="{first: b}"></div>
+          <div [class.second]="a" [ngClass]="{'first second': b}"></div>
+        \` })
+        export class Cmp {}
+      `,
+      );
+
+      await runMigration({migrateSpaceSeparatedKey: true});
+
+      const content = tree.readContent('/app.component.ts');
+      expect(content).toContain(`<div [class.first]="a" [ngClass]="{first: b}"></div>`);
+      expect(content).toContain(`<div bind-class.first="a" [ngClass]="{first: b}"></div>`);
+      expect(content).toContain(`<div [class.second]="a" [ngClass]="{'first second': b}"></div>`);
+      expect(content).toContain('imports: [NgClass]');
+      expect(content).toContain(`import {NgClass} from '@angular/common';`);
+    });
+
+    it('should migrate [ngClass] next to a class attribute or a [class] binding when nothing is overridden', async () => {
+      writeFile(
+        '/app.component.ts',
+        `
+        import {Component} from '@angular/core';
+        import {NgClass} from '@angular/common';
+        @Component({
+        imports: [NgClass],
+        template: \`
+          <div class="base" [ngClass]="'first second'"></div>
+          <div [class]="classes" [ngClass]="{first: a}"></div>
+          <div [class]="classes" ngClass="extra"></div>
+          <div [class.other]="a" [ngClass]="{first: b}"></div>
+        \` })
+        export class Cmp {}
+      `,
+      );
+
+      await runMigration();
+
+      const content = tree.readContent('/app.component.ts');
+      expect(content).toContain(`<div class="base" [class]="'first second'"></div>`);
+      expect(content).toContain(`<div [class]="classes" [class.first]="a"></div>`);
+      expect(content).toContain(`<div [class]="classes" class="extra"></div>`);
+      expect(content).toContain(`<div [class.other]="a" [class.first]="b"></div>`);
+    });
+
     it('should not migrate invalid object literal syntax', async () => {
       writeFile(
         '/app.component.ts',

@@ -223,7 +223,11 @@ http
   .subscribe((event) => {
     switch (event.type) {
       case HttpEventType.DownloadProgress:
-        console.log('Downloaded ' + event.loaded + ' out of ' + event.total + ' bytes');
+        if (event.total !== undefined) {
+          console.log('Downloaded ' + event.loaded + ' out of ' + event.total + ' bytes');
+        } else {
+          console.log('Downloaded ' + event.loaded + ' bytes');
+        }
         break;
       case HttpEventType.Response:
         console.log('Finished downloading!');
@@ -231,6 +235,8 @@ http
     }
   });
 ```
+
+`event.total` 在回應內文大小無法事先得知時可能是 `undefined`，例如壓縮過的回應，或沒有 `Content-Length` 標頭的回應。
 
 <docs-callout important title="`observe` 的字面值">
 因為 `observe` 的值會影響 `HttpClient` 回傳的型別，它必須是字面型別，而非 `string` 型別。

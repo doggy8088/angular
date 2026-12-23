@@ -47,12 +47,16 @@
 | `NG01055` | [缺少 `formControlName` 的控制項](errors/NG01055)                                    |
 | `NG01101` | [非同步驗證器傳回型別錯誤](errors/NG01101)                                           |
 | `NG01203` | [缺少值存取器](errors/NG01203)                                                       |
+| `NG01354` | [子元件中的 NgModel 無法連上父層表單](errors/NG01354)                                  |
 | `NG01902` | [訊號表單中的孤立欄位](errors/NG01902)                                               |
+| `NG01904` | [訊號表單中的孤立陣列欄位](errors/NG01904)                                             |
 | `NG02200` | [缺少 Iterable Differ](errors/NG02200)                                               |
 | `NG02800` | [HttpClient 設定中的 JSONP 支援](errors/NG02800)                                     |
 | `NG02802` | [HttpTransferCache 未傳輸標頭](errors/NG02802)                                        |
 | `NG02825` | [Fetch 回應內文超過設定的上限](errors/NG02825)                                       |
 | `NG05000` | [使用不支援的 Zone.js 執行個體進行水合](errors/NG05000)                              |
+| `NG05101` | [找不到事件的事件管理員外掛程式](errors/NG05101)                                       |
+| `NG05102` | [不支援的事件目標](errors/NG05102)                                                     |
 | `NG05104` | [找不到根元素](errors/NG05104)                                                       |
 | `NG05106` | [找不到插入參照節點](errors/NG05106)                                                 |
 | `NG05201` | [傳給 DomSanitizer 的資源 URL 不安全](errors/NG05201)                                |

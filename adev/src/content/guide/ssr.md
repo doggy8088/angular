@@ -536,7 +536,7 @@ withHttpTransferCacheOptions({
 });
 ```
 
-只有當 `POST` 請求具**冪等性**，且在伺服器與用戶端渲染之間重用是安全的，才使用此設定。
+只有當 `POST` 請求具**冪等性**，且在伺服器與用戶端渲染之間重用是安全的，才使用此設定。內文為 `ArrayBuffer`、`Blob` 或 `FormData` 的請求永遠不會被快取。
 
 ### `includeRequestsWithAuthHeaders`
 

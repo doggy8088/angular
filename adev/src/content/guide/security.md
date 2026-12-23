@@ -9,7 +9,13 @@
 
 <docs-callout title="回報弱點">
 
-Angular 是 Google [Open Source Software Vulnerability Reward Program](https://bughunters.google.com/about/rules/6521337925468160/google-open-source-software-vulnerability-reward-program-rules) 的一部分。若發現 Angular 的弱點，請至 [https://bughunters.google.com](https://bughunters.google.com/report) 提交報告。
+要回報 Angular 的安全性弱點，請使用相關 repo 的 GitHub Private Vulnerability Reporting，讓修復與公告能在公開揭露前先行協調。請勿為安全性弱點開啟公開 issue 或 pull request。
+
+- Angular Framework (`angular/angular`)：[回報弱點](https://github.com/angular/angular/security/advisories/new)（[安全性政策](https://github.com/angular/angular/blob/main/SECURITY.md)）
+- Angular CLI 與 `@angular/ssr` (`angular/angular-cli`)：[回報弱點](https://github.com/angular/angular-cli/security/advisories/new)（[安全性政策](https://github.com/angular/angular-cli/blob/main/SECURITY.md)）
+- Angular Material、CDK 與 Aria (`angular/components`)：[回報弱點](https://github.com/angular/components/security/advisories/new)（[安全性政策](https://github.com/angular/components/blob/main/SECURITY.md)）
+
+Google 的 [Open Source Software Vulnerability Reward Program](https://bughunters.google.com/about/rules/open-source/google-open-source-software-vulnerability-reward-program-rules) 目前已暫停受理產品弱點，但供應鏈弱點報告仍可[在此](https://bughunters.google.com/report)提交。
 
 關於 Google 如何處理安全性問題的更多資訊，請參閱 [Google's security philosophy](https://www.google.com/about/appsecurity)。
 
@@ -179,7 +185,7 @@ bootstrapApplication(AppComponent, {
 
 </docs-callout>
 
-NOTE: 若你想把應用程式的 [關鍵 CSS 內嵌](/tools/cli/build#critical-css-inlining)，就不能使用 `CSP_NONCE` 權杖，應優先採用 [工作區設定](reference/configs/workspace-config#extra-build-and-test-options) 中的 `security.autoCsp` 選項，或在根應用程式元素上設定 `ngCspNonce` 屬性。
+NOTE: 若你想把應用程式的 [關鍵 CSS 內嵌](/tools/cli/build#critical-css-inlining)，就不能使用 `CSP_NONCE` 權杖。請改在根應用程式元素上設定 `ngCspNonce` 屬性（在 `style-src` 與 `script-src` 中使用相同的 nonce），若你無法產生每請求 nonce，請參閱[沒有每回應 nonce 的靜態託管](#static-hosting-without-per-response-nonces)（`security.autoCsp` 只會雜湊內嵌指令碼，不會雜湊樣式）。
 
 若你的專案無法產生 nonce，你可以把 `'unsafe-inline'` 加入 CSP 標頭的 `style-src` 區段，允許內嵌樣式。
 
@@ -192,7 +198,7 @@ NOTE: 若你想把應用程式的 [關鍵 CSS 內嵌](/tools/cli/build#critical-
 Angular 本身只需要這些設定就能正確運作。
 隨著專案成長，你可能需要擴充 CSP 設定，以因應應用程式特有的額外功能。
 
-#### 沒有每回應 nonce 的靜態託管
+#### 沒有每回應 nonce 的靜態託管 {#static-hosting-without-per-response-nonces}
 
 若你的託管環境或 CDN 能在邊緣替換快取 HTML 中的預留權杖（例如使用 SSI、ESI 或邊緣函式），你可以在建置 `index.html` 時，於 `ngCspNonce` 中放入預留值（例如 `<app ngCspNonce="__CSP_NONCE__"></app>`），並在每次回應時把它換成唯一的 nonce。
 
@@ -352,7 +358,7 @@ Angular 內建支援，協助防止兩種常見的 HTTP 弱點：跨站請求偽
 
 `HttpClient` 支援一種用來防止 XSRF 攻擊的 [常見機制](https://en.wikipedia.org/wiki/Cross-site_request_forgery#Cookie-to-header_token)。執行 HTTP 請求時，攔截器會從 cookie 讀取權杖（預設為 `XSRF-TOKEN`），並把它設為 HTTP 標頭 `X-XSRF-TOKEN`。由於只有在你的網域上執行的程式碼能讀取該 cookie，後端可以確定 HTTP 請求來自你的用戶端應用程式，而不是攻擊者。
 
-預設情況下，攔截器會在所有發往相對 URL 與同源 URL 的變更型請求（例如 `POST`）上傳送這個標頭，但不會在 `GET` 或 `HEAD` 請求上傳送。
+預設情況下，攔截器會在所有發往相對 URL 與同源 URL 的變更型請求（例如 `POST`）上傳送這個標頭，但不會在 `GET`、`HEAD` 或 `QUERY` 請求上傳送。
 
 <docs-callout helpful title="為什麼不保護 GET 請求？">
 CSRF 防護只對能改變後端狀態的請求才有必要。CSRF 攻擊本質上會跨越網域界線，而 Web 的 [同源政策](https://developer.mozilla.org/docs/Web/Security/Same-origin_policy) 會防止攻擊頁面取得已驗證 `GET` 請求的結果。
