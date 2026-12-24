@@ -350,7 +350,7 @@ export const routes: Routes = [
 ];
 ```
 
-如需進一步了解如何設定錯誤後備機制與重試失敗的路由，請參閱[錯誤邊界指南](/guide/routing/error-boundaries)。
+`errorComponent` 只有在你把 `withErrorBoundaries()` 加入 `provideRouter` 後才會生效。如需進一步了解如何設定錯誤後備機制，請參閱[錯誤邊界指南](/guide/routing/error-boundaries)。
 
 ## 巢狀路由
 

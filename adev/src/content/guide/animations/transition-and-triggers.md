@@ -210,7 +210,7 @@ HELPFUL: 在端對端（E2E）測試期間，把整個應用程式的動畫停�
 
 若要建立由多個步驟依序執行的動畫，請使用 _keyframes_（關鍵影格）。
 
-Angular 的 `keyframe()` 函式可以在單一計時區段內進行多次樣式變更。
+Angular 的 `keyframes()` 函式可以在單一計時區段內進行多次樣式變更。
 例如，按鈕不必淡入淡出，而可以在 2 秒的單一時間跨度內多次變換顏色。
 
 <img alt="關鍵影格" src="assets/images/guide/animations/keyframes-500.png">

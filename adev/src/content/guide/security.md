@@ -187,6 +187,8 @@ bootstrapApplication(AppComponent, {
 
 NOTE: 若你想把應用程式的 [關鍵 CSS 內嵌](/tools/cli/build#critical-css-inlining)，就不能使用 `CSP_NONCE` 權杖。請改在根應用程式元素上設定 `ngCspNonce` 屬性（在 `style-src` 與 `script-src` 中使用相同的 nonce），若你無法產生每請求 nonce，請參閱[沒有每回應 nonce 的靜態託管](#static-hosting-without-per-response-nonces)（`security.autoCsp` 只會雜湊內嵌指令碼，不會雜湊樣式）。
 
+NOTE: 若你使用伺服器端渲染，請在根應用程式元素上設定 `ngCspNonce` 屬性，不要依賴 `CSP_NONCE` 權杖。該權杖只適用於 Angular 在執行時建立的元素，不適用於 Angular CLI 在建置時加入 HTML 的指令碼，例如[事件重播](/guide/hydration#capturing-and-replaying-events)指令碼。若要為每個請求使用唯一的 nonce，請把 `ngCspNonce` 設為預留值，並讓你的伺服器或邊緣層在每個回應中，把它換成 CSP 標頭中的 nonce。
+
 若你的專案無法產生 nonce，你可以把 `'unsafe-inline'` 加入 CSP 標頭的 `style-src` 區段，允許內嵌樣式。
 
 | 區段                                             | 說明                                                                                                                                                                                                                                                                                                                                                     |

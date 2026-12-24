@@ -167,7 +167,7 @@ HELPFUL: 對於以 `NgModule` 為基礎的應用程式，如果 Angular 在 `Ele
 ## 解析修飾符
 
 Angular 的解析行為可以用 `optional`、`self`、`skipSelf` 和 `host` 來修改。
-從 `@angular/core` 匯入它們，並在你注入服務時，在 [`inject`](/api/core/inject) 設定中使用它們。
+注入服務時，把它們逐一作為選項傳給 [`inject`](/api/core/inject)，例如 `inject(FlowerService, {self: true})`。
 
 ### 修飾符的類型
 

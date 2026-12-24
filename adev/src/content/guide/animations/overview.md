@@ -265,7 +265,7 @@ HELPFUL: 在元件檔案中，把定義動畫的觸發器設為 `@Component()` �
 | [`state()`](api/animations/state) | 建立一組具名的 CSS 樣式，在成功轉場到指定狀態時套用。之後可以在其他動畫函式中以名稱參照該狀態。                              |
 | `animate()`                       | 指定轉場的時間資訊。可選的值有 `delay` 與 `easing`。內部可以包含 `style()` 呼叫。                                                                            |
 | `transition()`                    | 定義兩個具名狀態之間的動畫序列。使用陣列語法。                                                                                                                                 |
-| `keyframes()`                     | 允許在指定時間區間內依序在樣式之間變化。用在 `animate()` 內部。每個 `keyframe()` 內部可以包含多個 `style()` 呼叫。使用陣列語法。                       |
+| `keyframes()`                     | 允許在指定時間區間內依序在樣式之間變化。用在 `animate()` 內部。每個步驟包含一個 `style()` 呼叫。使用陣列語法。                       |
 | [`group()`](api/animations/group) | 指定一組要平行執行的動畫步驟（*內部動畫*）。所有內部動畫步驟都完成後，動畫才會繼續。用在 `sequence()` 或 `transition()` 內部。     |
 | `query()`                         | 在目前元素內尋找一個或多個內部 HTML 元素。                                                                                                                                           |
 | `sequence()`                      | 指定一份要依序一個接一個執行的動畫步驟清單。                                                                                                                                  |
