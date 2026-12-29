@@ -181,7 +181,7 @@ orderForm = form(this.orderModel, (schemaPath) => {
 
 `hidden()` 規則設定欄位的隱藏狀態。然而，這只設定了程式層面的狀態。**欄位是否出現在 UI 中，由你控制**。
 
-IMPORTANT: 與 `disabled` 及 `readonly` 不同，`hidden` 狀態沒有原生的 DOM 屬性。`[formField]` 指令不會對元素套用 `hidden` 屬性。你必須在範本中使用 `@if` 或 CSS，依 `hidden()` 狀態有條件地呈現欄位。
+IMPORTANT: 與 `disabled` 及 `readonly` 不同，`hidden` 狀態沒有原生的 DOM 屬性。`[formField]` 指令不會對元素套用 `hidden` 屬性。你必須在範本中使用 `@if`，依 `hidden()` 狀態將欄位從 DOM 中移除。
 
 NOTE: 與停用欄位相同，隱藏欄位也會跳過驗證。詳情請參閱[驗證指南](guide/forms/signals/validation)。
 

@@ -27,6 +27,7 @@ Angular 編譯器包含「擴充診斷」，能識別出許多這類模式，藉
 | `NG8116` | [`missingStructuralDirective`](extended-diagnostics/NG8116)           |
 | `NG8117` | [`uninvokedFunctionInTextInterpolation`](extended-diagnostics/NG8117) |
 | `NG8119` | [`numericCssPropertyRequiresUnit`](extended-diagnostics/NG8119)       |
+| `NG8011` | [`controlFlowPreventingContentProjection`](errors/NG8011)             |
 | `NG8021` | [`deferTriggerMisconfiguration`](extended-diagnostics/NG8021)         |
 
 ## 設定 {#configuration}

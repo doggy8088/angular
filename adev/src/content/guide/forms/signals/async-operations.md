@@ -141,7 +141,7 @@ request: ({value}) => ({
   url: '/api/validate',
   method: 'POST',
   body: {username: value()},
-}) // prettier-ignore
+}); // prettier-ignore
 ```
 
 ### 成功與錯誤處理器
@@ -156,7 +156,7 @@ onSuccess: (response: { valid: boolean; message?: string }) => {
     kind: 'invalid',
     message: response.message || 'Validation failed',
   };
-} // prettier-ignore
+}; // prettier-ignore
 ```
 
 有需要時可以回傳多個錯誤：
@@ -177,7 +177,7 @@ onSuccess: (response: { usernameTaken: boolean; profanity: boolean }) => {
     });
   }
   return errors.length > 0 ? errors : undefined;
-} // prettier-ignore
+}; // prettier-ignore
 ```
 
 `onSuccess` 的型別可以直接在參數中指定，或透過 `validateHttp` 的 `options` 的 `parse` 屬性指定
@@ -206,7 +206,7 @@ onError: (error) => {
     kind: 'serverError',
     message: 'Could not verify. Please try again later.',
   };
-} // prettier-ignore
+}; // prettier-ignore
 ```
 
 ### HTTP 選項
@@ -636,7 +636,6 @@ TIP: 更多使用 `pending()`、`valid()` 與 `invalid()` 訊號的模式，請�
 
 ```ts
 import {form, required, minLength, validateHttp} from '@angular/forms/signals';
-import {model} from '@angular/core';
 
 form(model, (schemaPath) => {
   // 1. These synchronous validation rules run first
@@ -675,7 +674,6 @@ form(model, (schemaPath) => {
 
 ```ts
 import {form, required, email, validateHttp} from '@angular/forms/signals';
-import {model} from '@angular/core';
 
 form(model, (schemaPath) => {
   // Validate format first

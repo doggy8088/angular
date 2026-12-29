@@ -1,6 +1,6 @@
 # Angular service worker 總覽
 
-IMPORTANT: Angular Service Worker 是一個基本的快取工具，提供簡單的離線支援，功能有限。除了安全性修正之外，我們不會再接受任何新功能。若需要更進階的快取與離線能力，建議直接探索瀏覽器原生 API。
+IMPORTANT: Angular Service Worker 是一個基本的快取工具，提供簡單的離線支援，功能有限。除了安全性修正之外，我們不會再接受任何新功能或錯誤修正。若需要更進階的快取與離線能力，建議直接探索瀏覽器原生 API。
 
 Service worker 強化了傳統的 Web 部署模式，讓應用程式能提供與在作業系統與硬體上原生執行的程式碼同等級的可靠性與效能體驗。
 將 service worker 加入 Angular 應用程式，是把應用程式轉變為 [Progressive Web App](https://web.dev/progressive-web-apps/)（也稱為 PWA）的步驟之一。

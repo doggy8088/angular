@@ -97,19 +97,46 @@ it('should display a different test title', async () => {
 
 ### 將訊號繫結到輸入
 
-若要反映輸入的變更並監聽輸出，你可以將訊號動態繫結到輸入，並將函式繫結到輸出。
+若要反映輸入的變更並監聽輸出，你可以將訊號動態繫結到輸入，並將函式繫結到輸出。例如，測試一個按鈕會顯示輸入值、並在點選時發出新值的元件。
 
 ```ts
-import {inputBinding, outputBinding} from '@angular/core';
+import {Component, input, inputBinding, output, outputBinding, signal} from '@angular/core';
 import {TestBed} from '@angular/core/testing';
 
-const fixture = TestBed.createComponent(ValueDisplay, {
-  bindings: [
-    inputBinding('value', value),
-    outputBinding('valueChange', () =>  (/* ... */) ),
-  ],
+@Component({
+  template: '<button (click)="valueChange.emit(value() + 1)">{{ value() }}</button>',
+})
+class ValueDisplay {
+  value = input.required<number>();
+  valueChange = output<number>();
+}
+
+it('binds an input signal and listens for an output', async () => {
+  const value = signal(1);
+  let emittedValue: number | undefined;
+  const fixture = TestBed.createComponent(ValueDisplay, {
+    bindings: [
+      inputBinding('value', value),
+      outputBinding<number>('valueChange', (next) => {
+        emittedValue = next;
+      }),
+    ],
+  });
+  await fixture.whenStable();
+
+  const button: HTMLButtonElement = fixture.nativeElement.querySelector('button');
+  expect(button.textContent).toBe('1');
+
+  value.set(2);
+  await fixture.whenStable();
+  expect(button.textContent).toBe('2');
+
+  button.click();
+  expect(emittedValue).toBe(3);
 });
 ```
+
+當測試變更訊號時，Angular 會更新繫結的輸入。點選按鈕會發出輸出值，並由傳給 `outputBinding` 的回呼捕捉。
 
 ### 以 `dispatchEvent()` 變更輸入值
 

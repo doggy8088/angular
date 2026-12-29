@@ -311,7 +311,7 @@ import {
   twoWayBinding,
   inject,
 } from '@angular/core';
-import {FocusTrap} from '@angular/cdk/a11y';
+import {CdkTrapFocus} from '@angular/cdk/a11y';
 import {ThemeDirective} from '../theme.directive';
 
 @Component({
@@ -332,7 +332,7 @@ export class Host {
         }),
       ],
       directives: [
-        FocusTrap,
+        CdkTrapFocus,
         {type: ThemeDirective, bindings: [inputBinding('theme', () => 'warning')]},
       ],
     });
@@ -340,7 +340,7 @@ export class Host {
 }
 ```
 
-在上面的範例中，動態的 **AppWarning** 在建立時，其 `canClose` input 繫結到一個反應式訊號，`isExpanded` 狀態使用雙向繫結，並為 `close` 加上 output 監聽器。`FocusTrap` 與 `ThemeDirective` 則透過 `directives` 附加到 host 元素上。
+在上面的範例中，動態的 **AppWarning** 在建立時，其 `canClose` input 繫結到一個反應式訊號，`isExpanded` 狀態使用雙向繫結，並為 `close` 加上 output 監聽器。`CdkTrapFocus` 與 `ThemeDirective` 則透過 `directives` 附加到 host 元素上。
 
 ### 使用 `createComponent` + `hostElement` 將 Popup 附加到 `document.body` {#popup-attached-to-documentbody-with-createcomponent--hostelement}
 

@@ -28,4 +28,23 @@ describe('HeaderService', () => {
       'https://angular.dev/some/link',
     );
   });
+
+  it('should point the social media URL meta tags at the zh-TW site', () => {
+    // setCanonical assumes there are preexisting elements
+    const head = document.querySelector('head')!;
+    const metaEls = ['og:url', 'twitter:url'].map((property) => {
+      const metaEl = document.createElement('meta');
+      metaEl.setAttribute('property', property);
+      metaEl.setAttribute('content', 'https://dev.angular.tw/');
+      head.appendChild(metaEl);
+      return metaEl;
+    });
+
+    service.setCanonical('/some/link#fragment');
+
+    for (const metaEl of metaEls) {
+      expect(metaEl.getAttribute('content')).toBe('https://dev.angular.tw/some/link');
+      metaEl.remove();
+    }
+  });
 });

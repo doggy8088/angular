@@ -318,7 +318,7 @@ Pristine 表示使用者自它在此表單中顯示以來，尚未變更該值�
 
 <docs-workflow>
 
-<docs-step title="監聽 ngOnSubmit">
+<docs-step title="監聽 ngSubmit">
 將表單的 [`ngSubmit`](api/forms/NgForm#ngSubmit) 事件屬性綁定到演員表單元件的 `onSubmit()` 方法。
 
 <docs-code header="actor-form.component.html (ngSubmit)" path="adev/src/content/examples/forms/src/app/actor-form/actor-form.component.html" region="ngSubmit"/>

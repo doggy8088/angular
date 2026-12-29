@@ -181,7 +181,6 @@ form(model, (path) => {
 
 ```ts
 import {createMetadataKey, MetadataReducer, form, metadata} from '@angular/forms/signals';
-import {model} from '@angular/core';
 
 const HELP = createMetadataKey<string, string[]>(MetadataReducer.list());
 

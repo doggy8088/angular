@@ -19,8 +19,9 @@ export class HeaderService {
   private readonly document = inject(DOCUMENT);
 
   /**
-   * Sets the canonical link in the header.
-   * It supposes the header link is already present in the index.html
+   * Sets the canonical link in the header, along with the `og:url` and `twitter:url` meta tags
+   * which describe the same URL to social media crawlers.
+   * It supposes the header link and the meta tags are already present in the index.html
    *
    * The function behave invariably and will always point to angular.dev,
    * no matter if it's a specific version build
@@ -29,6 +30,13 @@ export class HeaderService {
     const pathWithoutFragment = this.normalizePath(absolutePath).split('#')[0];
     const fullPath = `${ANGULAR_DEV}/${pathWithoutFragment}`;
     this.document.querySelector('link[rel=canonical]')?.setAttribute('href', fullPath);
+    // zh-TW fork deviation: social meta tags point at this translated site
+    // (dev.angular.tw, matching index.html) instead of angular.dev.
+    const socialPath = `https://dev.angular.tw/${pathWithoutFragment}`;
+    this.document.querySelector('meta[property="og:url"]')?.setAttribute('content', socialPath);
+    this.document
+      .querySelector('meta[property="twitter:url"]')
+      ?.setAttribute('content', socialPath);
   }
 
   private normalizePath(path: string): string {

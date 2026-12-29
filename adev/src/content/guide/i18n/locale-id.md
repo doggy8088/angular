@@ -32,7 +32,11 @@ HELPFUL: 若要正確翻譯你的 Angular 專案，你必須決定國際化要�
 | 法文 | 加拿大               | `fr-CA`           |
 | 法文 | 法國                 | `fr-FR`           |
 
-[Angular 儲存庫][GithubAngularAngularTreeMasterPackagesCommonLocales] 包含常見的地區設定。
+地區設定 ID 不一定與 `@angular/common/locales` 中的地區設定資料檔名相符。
+若不存在特定地區的資料檔，Angular 會退回使用基礎語言的資料——例如 `fr-FR` 使用 `fr`，而加拿大法文則使用它自己特定地區的 `fr-CA` 資料。
+
+若要查看可用的地區設定資料檔，請檢查 `node_modules/@angular/common/locales`。
+若需要手動載入全域地區設定資料，請參閱[匯入地區設定資料的全域變體](guide/i18n/import-global-variants)。
 
 <docs-callout>
 語言代碼清單請見 [ISO 639-2](https://www.loc.gov/standards/iso639-2)。
@@ -84,7 +88,6 @@ export const locale = (typeof $localize !== 'undefined' && $localize.locale) || 
 </docs-pill-row>
 
 [GuideWorkspaceConfig]: reference/configs/workspace-config 'Angular 工作區設定 | Angular'
-[GithubAngularAngularTreeMasterPackagesCommonLocales]: https://github.com/angular/angular/tree/main/packages/common/locales 'angular/packages/common/locales | angular/angular | GitHub'
 [RfcEditorInfoBcp47]: https://www.rfc-editor.org/info/bcp47 'BCP 47 | RFC Editor'
 [UnicodeCldrDevelopmentCoreSpecification]: https://cldr.unicode.org/index/cldr-spec 'Core Specification | Unicode CLDR Project'
 [UnicodeCldrDevelopmentCoreSpecificationLocaleID]: https://cldr.unicode.org/index/cldr-spec/picking-the-right-language-code 'Unicode Language and Locale Identifiers - Core Specification | Unicode CLDR Project'
