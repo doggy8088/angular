@@ -52,7 +52,7 @@ Service Worker 取得正確的內容很重要，因此它會保留資源的雜�
 #### 已雜湊的內容
 
 為了確保資源完整性，Angular Service Worker 會驗證它擁有雜湊的所有資源的雜湊。
-對於以 [Angular CLI](tools/cli) 建立的應用程式，這是指 `dist` 目錄中被使用者的 `src/ngsw-config.json` 設定涵蓋的一切。
+對於以 [Angular CLI](tools/cli) 建立的應用程式，這是指 `dist` 目錄中被使用者的 `ngsw-config.json` 設定涵蓋的一切。
 
 如果某個特定檔案未通過驗證，Angular Service Worker 會嘗試使用一個「cache-busting」URL 參數重新擷取內容，以避免瀏覽器或中間層的快取。
 如果該內容也未通過驗證，Service Worker 會認為應用程式的整個版本都無效，並停止提供該應用程式。

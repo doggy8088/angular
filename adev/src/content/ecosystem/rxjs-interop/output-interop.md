@@ -8,7 +8,7 @@ TIP: 本指南假設你已熟悉[元件與指令的輸出](guide/components/outp
 
 `outputFromObservable` 讓你建立一個元件或指令輸出，其發送行為依 RxJS observable 而定：
 
-```ts {highlight:[9]}
+```ts {highlight:[10]}
 import {Directive} from '@angular/core';
 import {outputFromObservable} from '@angular/core/rxjs-interop';
 import {Observable} from 'rxjs';
@@ -32,7 +32,7 @@ HELPFUL: 如果你能以命令式的方式發送值，可以考慮直接使用 `
 
 `outputToObservable` 函式讓你從元件輸出建立 RxJS observable。
 
-```ts {highlight:[11]}
+```ts {highlight:[12]}
 import {outputToObservable} from '@angular/core/rxjs-interop';
 import {Component, output} from '@angular/core';
 
